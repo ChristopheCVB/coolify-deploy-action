@@ -199,10 +199,9 @@ jobs:
 
 ## Requirements
 
-- Coolify `v4.0.0-beta.298` or newer. The action deploys with a `POST` request to `/api/v1/deploy`, which older Coolify builds reject with `405 Method Not Allowed`. Coolify `v4.2.0` made that endpoint `POST`-only, so instances on `v4.2.0` or newer require `v4` of this action.
-- `jq` must be available in the runner environment (included in Ubuntu runners)
-- Valid Coolify API token with deployment permissions
-- At least one of the following:
-  - Valid application UUID, or
-  - Valid tag name(s), or
-  - Valid pull request ID 
+- **Triggering a deployment** requires Coolify `v4.0.0-beta.298` or later for `POST /api/v1/deploy`. Use either `uuid` or `tag`. A pull request deployment uses `uuid` with `pr` and requires Coolify `v4.0.0-beta.402` or later. [Deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35) · [Pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)
+- **Waiting for a deployment** with `waitForDeploy: true` requires Coolify `v4.0.0-beta.307` or later for `GET /api/v1/deployments/{uuid}`. The action reads `deployments[].deployment_uuid` from the trigger response. Use an application UUID for deployments you want to wait on. Coolify's tag response puts deployment UUIDs under `details[]`, outside the field the action reads. [Status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53) · [Tag response](https://github.com/coollabsio/coolify/blob/v4.7.10/app/Http/Controllers/Api/DeployController.php#L528-L534)
+- **API token** with permission to deploy and, if waiting is enabled, to read deployment status. On current Coolify versions these token permissions are `deploy` and `read`. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
+- **Runner** with Bash and `curl`. The wait step also requires `jq`.
+
+Coolify `v4.2.0` and later require `POST` for `/api/v1/deploy`. Use `v4.0.0` or later of this action with those Coolify versions. [Coolify v4.2.0 routes](https://github.com/coollabsio/coolify/blob/v4.2.0/routes/api.php#L86-L87) · [Action v4.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/releases/tag/v4.0.0)
