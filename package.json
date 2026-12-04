@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "oxlint --no-error-on-unmatched-pattern",
-    "format:check": "oxfmt --check package.json",
-    "test": "vitest run --passWithNoTests"
+    "build": "tsc",
+    "lint": "oxlint src test",
+    "format:check": "oxfmt --check src test action.yml package.json tsconfig.json .github/workflows/ci.yml",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

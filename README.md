@@ -34,6 +34,7 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
+    uuid: 'your-uuid'
     pr: '123'
 ```
 
@@ -71,13 +72,13 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 | `domain` | Coolify domain (without https://) | ❌ No | `app.coolify.io` |
 | `uuid` | Resource UUID(s). Comma separated list is also accepted. | ⚠️ No* | - |
 | `tag` | Tag name(s) to deploy. Comma separated list is also accepted | ⚠️ No* | - |
-| `pr` | Pull Request Id for deploying specific PR builds. Cannot be used with tag parameter | ⚠️ No* | - |
+| `pr` | Pull request number for deploying a preview. Requires `uuid` | ⚠️ No* | - |
 | `force` | Force rebuild (without cache) | ❌ No | `false` |
 | `waitForDeploy` | Wait for deployment to complete | ❌ No | `false` |
 | `timeout` | Timeout in seconds for deployment waiting | ❌ No | `300` |
 | `interval` | Interval in seconds for deployment waiting | ❌ No | `10` |
 
-*At least one of `uuid`, `tag`, or `pr` must be provided. `tag` and `pr` cannot be used together.
+*Provide either `uuid` or `tag`. Pull request deployments require `uuid` with `pr`.
 
 ## Features
 
@@ -158,6 +159,7 @@ jobs:
         with:
           token: ${{ secrets.COOLIFY_API_TOKEN }}
           domain: ${{ vars.COOLIFY_DOMAIN }}
+          uuid: ${{ vars.COOLIFY_APP_UUID }}
           pr: ${{ github.event.number }}
           force: true
           waitForDeploy: true
@@ -202,14 +204,14 @@ jobs:
 - **Triggering a deployment** requires Coolify `v4.0.0-beta.298` or later for `POST /api/v1/deploy`. Use either `uuid` or `tag`. A pull request deployment uses `uuid` with `pr` and requires Coolify `v4.0.0-beta.402` or later. [Deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35) · [Pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)
 - **Waiting for a deployment** with `waitForDeploy: true` requires Coolify `v4.0.0-beta.307` or later for `GET /api/v1/deployments/{uuid}`. The action reads `deployments[].deployment_uuid` from the trigger response. Use an application UUID for deployments you want to wait on. Coolify's tag response puts deployment UUIDs under `details[]`, outside the field the action reads. [Status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53) · [Tag response](https://github.com/coollabsio/coolify/blob/v4.7.10/app/Http/Controllers/Api/DeployController.php#L528-L534)
 - **API token** with permission to deploy and, if waiting is enabled, to read deployment status. On current Coolify versions these token permissions are `deploy` and `read`. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
-- **Runner** with Bash and `curl`. The wait step also requires `jq`.
+- **Runner** with bundled Node 24 support. Self-hosted runners require version v2.327.1 or later.
 
 Coolify `v4.2.0` and later require `POST` for `/api/v1/deploy`. Use `v4.0.0` or later of this action with those Coolify versions. [Coolify v4.2.0 routes](https://github.com/coollabsio/coolify/blob/v4.2.0/routes/api.php#L86-L87) · [Action v4.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/releases/tag/v4.0.0)
 
 ## Development
 
 Install [mise](https://mise.jdx.dev/installing-mise.html) v2026.12.3 to match CI.
-Mise reads the pinned Node and pnpm versions from `package.json`.
+Mise reads the pinned Node and pnpm versions from `package.json`. The tests use OpenSSL to create a certificate for the local HTTPS mock.
 
 ```sh
 mise trust
@@ -217,5 +219,6 @@ mise install
 mise exec -- pnpm install --frozen-lockfile
 mise exec -- pnpm lint
 mise exec -- pnpm format:check
+mise exec -- pnpm build
 mise exec -- pnpm test
 ```
