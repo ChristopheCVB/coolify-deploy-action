@@ -19,7 +19,7 @@ inputs:
     description: "Tag name(s) to deploy. Comma separated list is also accepted."
     required: false
   pr:
-    description: "Pull request number for deploying a preview. Requires uuid."
+    description: "Pull request number from 1 to 2147483647 for deploying a preview. Requires uuid."
     required: false
   force:
     description: "Force rebuild (without cache)"

@@ -114,9 +114,13 @@ async function run() {
         throw new Error("Pull request deployments require uuid");
     if (!uuid && !tag)
         throw new Error("Provide either uuid or tag");
+    if (pr && (/[^0-9]/.test(pr) || Number(pr) < 1 || Number(pr) > 2_147_483_647)) {
+        throw new Error("pr must be a decimal integer from 1 to 2147483647");
+    }
     const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/deploy`);
     // Older Coolify versions treat the nonempty string "false" as true.
-    url.searchParams.set("force", force === "true" ? "1" : "0");
+    const forceRebuild = ["1", "true", "on", "yes"].includes(force?.trim().toLowerCase() ?? "");
+    url.searchParams.set("force", forceRebuild ? "1" : "0");
     if (uuid)
         url.searchParams.set("uuid", uuid);
     if (tag)
@@ -130,8 +134,12 @@ async function run() {
         body: "{}",
         redirect: "manual",
     });
-    const body = await response.text();
     console.log(`Response status: ${response.status}`);
+    const body = await response.text().catch((error) => {
+        if (response.status === 200)
+            throw error;
+        return "[unavailable]";
+    });
     console.log(`Response body: ${safeLog(body)}`);
     if (response.status !== 200) {
         throw new Error(`Deployment request failed with HTTP status: ${response.status}`);

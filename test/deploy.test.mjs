@@ -10,6 +10,12 @@ import { startCoolifyMock } from "./coolify-mock.mjs";
 
 const token = 'test-coolify-token-with-"quote"';
 const directory = mkdtempSync(join(tmpdir(), "coolify-deploy-test-"));
+const queuedDeployment = {
+  status: 200,
+  body: {
+    deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }],
+  },
+};
 let mock;
 let respond;
 
@@ -19,12 +25,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   mock.requests.length = 0;
-  respond = () => ({
-    status: 200,
-    body: {
-      deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }],
-    },
-  });
+  respond = () => queuedDeployment;
 });
 
 afterAll(async () => {
@@ -74,28 +75,34 @@ test("triggers a deployment for a list of UUIDs without looking up status", asyn
   expect(request.body).toBe("{}");
 });
 
-test("triggers a forced deployment for a list of tags", async () => {
-  const result = await runAction({ tag: "release/1+stable,release/2&test", force: "true" });
+test.each(["true", "1", "TrUe", "ON", "YeS"])(
+  "triggers a forced deployment for a list of tags with force=%s",
+  async (force) => {
+    const result = await runAction({ tag: "release/1+stable,release/2&test", force });
 
-  expect(result.code, result.logs).toBe(0);
-  expect(mock.requests).toHaveLength(1);
-  expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "1",
-    tag: "release/1+stable,release/2&test",
-  });
-});
+    expect(result.code, result.logs).toBe(0);
+    expect(mock.requests).toHaveLength(1);
+    expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
+      force: "1",
+      tag: "release/1+stable,release/2&test",
+    });
+  },
+);
 
-test("triggers a pull request preview for an application UUID", async () => {
-  const result = await runAction({ uuid: "preview-resource", pr: "123", force: "false" });
+test.each(["1", "123", "2147483647"])(
+  "triggers pull request preview %s for an application UUID",
+  async (pr) => {
+    const result = await runAction({ uuid: "preview-resource", pr, force: "false" });
 
-  expect(result.code, result.logs).toBe(0);
-  expect(mock.requests).toHaveLength(1);
-  expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "0",
-    uuid: "preview-resource",
-    pr: "123",
-  });
-});
+    expect(result.code, result.logs).toBe(0);
+    expect(mock.requests).toHaveLength(1);
+    expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
+      force: "0",
+      uuid: "preview-resource",
+      pr,
+    });
+  },
+);
 
 test.each([
   ["no selector", {}, "Provide either uuid or tag"],
@@ -110,6 +117,17 @@ test.each([
   expect(mock.requests).toHaveLength(0);
 });
 
+test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])(
+  "rejects pull request number %s before contacting Coolify",
+  async (pr) => {
+    const result = await runAction({ uuid: "preview-resource", pr });
+
+    expect(result.code, result.logs).toBe(1);
+    expect(result.logs).toContain("pr must be a decimal integer from 1 to 2147483647");
+    expect(mock.requests).toHaveLength(0);
+  },
+);
+
 test("reports a rejected trigger without logging its token", async () => {
   respond = () => ({
     status: 401,
@@ -123,6 +141,16 @@ test("reports a rejected trigger without logging its token", async () => {
   expect(result.logs).toContain("Token cannot deploy this resource");
   expect(result.logs).not.toContain(token);
   expect(result.logs).not.toContain(JSON.stringify(token).slice(1, -1));
+  expect(mock.requests).toHaveLength(1);
+});
+
+test("reports the rejected trigger's HTTP status when the response body is interrupted", async () => {
+  respond = () => ({ status: 503, interruptBody: true });
+
+  const result = await runAction({ uuid: "resource-1" });
+
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain("Deployment request failed with HTTP status: 503");
   expect(mock.requests).toHaveLength(1);
 });
 
@@ -249,7 +277,7 @@ test("starts the wait after trigger acceptance and pauses a full interval after 
   respond = async ({ method }) => {
     if (method === "POST") {
       await sleep(900);
-      return { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } };
+      return queuedDeployment;
     }
     lookups.push(performance.now());
     return lookups.length === 1
@@ -273,9 +301,7 @@ test("starts the wait after trigger acceptance and pauses a full interval after 
 test("fails at the deadline when a status lookup sends headers but stalls reading the body", async () => {
   let lookupStarted = 0;
   respond = ({ method }) => {
-    if (method === "POST") {
-      return { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } };
-    }
+    if (method === "POST") return queuedDeployment;
     lookupStarted = performance.now();
     return { status: 200, body: { status: "finished" }, bodyDelay: 1_500 };
   };
@@ -291,9 +317,7 @@ test("fails at the deadline when a status lookup sends headers but stalls readin
 
 test("times out without starting another round when the default interval does not fit", async () => {
   respond = ({ method }) =>
-    method === "POST"
-      ? { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } }
-      : { status: 200, body: { status: "queued" } };
+    method === "POST" ? queuedDeployment : { status: 200, body: { status: "queued" } };
 
   const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
 

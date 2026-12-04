@@ -44,7 +44,12 @@ export async function startCoolifyMock(directory, respond) {
         body,
       };
       requests.push(received);
-      const { status, body: result, bodyDelay } = await respond(received);
+      const { status, body: result, bodyDelay, interruptBody } = await respond(received);
+      if (interruptBody) {
+        response.writeHead(status, { "Content-Length": "1", Connection: "close" });
+        response.end();
+        return;
+      }
       response.writeHead(status, { "Content-Type": "application/json" });
       if (bodyDelay) {
         response.flushHeaders();

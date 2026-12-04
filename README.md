@@ -81,8 +81,8 @@ Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check t
 | `domain` | Coolify domain (without https://) | ❌ No | `app.coolify.io` |
 | `uuid` | Resource UUID or comma-separated list of UUIDs. Use an application UUID for a pull request preview. | Required unless using `tag` | - |
 | `tag` | Coolify tags as a comma-separated list or a single tag | Required unless using `uuid` | - |
-| `pr` | Pull request number for a preview deployment with `uuid` | ❌ No | - |
-| `force` | Force rebuild (without cache) | ❌ No | `false` |
+| `pr` | Pull request number for a preview deployment with `uuid`. Use a decimal integer from 1 to 2,147,483,647. | ❌ No | - |
+| `force` | Force rebuild without cache. Use `1`, `true`, `on`, or `yes` (case-insensitive) to enable. | ❌ No | `false` |
 | `waitForDeploy` | Wait for every tracked deployment to complete | ❌ No | `false` |
 | `timeout` | Wait deadline in seconds after Coolify accepts the trigger | ❌ No | `300` |
 | `interval` | Pause in seconds after each unfinished polling round | ❌ No | `10` |
@@ -206,6 +206,7 @@ jobs:
 
 - **Coolify API token** with access to the target resources. On current Coolify versions, the token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
 - **GitHub Actions runner** with bundled Node 24 support. Self-hosted runners require version `v2.327.1` or later. [GitHub Actions runner v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1)
+- **Private TLS CA**. If your Coolify server uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the action step's `env` to the path of a PEM file containing the CA certificate on the runner. [Node 24 certificate configuration](https://nodejs.org/download/release/v24.4.0/docs/api/cli.html#node_extra_ca_certsfile)
 
 ## Development
 
