@@ -8,7 +8,7 @@ updates:
 
     cooldown:
       default-days: 6
-    
+
     labels:
       - "dependencies"
       - "github-actions"

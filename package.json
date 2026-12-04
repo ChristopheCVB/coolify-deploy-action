@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "rolldown src/index.ts --platform node --transform.target node24.4 --format esm --file dist/index.js --no-codeSplitting",
+    "build": "rolldown -c",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src test vitest.config.ts",
-    "lint:fix": "pnpm lint --fix",
-    "format": "oxfmt --check src test action.yml package.json tsconfig.json vitest.config.ts .github/workflows/ci.yml",
-    "format:fix": "oxfmt src test action.yml package.json tsconfig.json vitest.config.ts .github/workflows/ci.yml",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt --check",
+    "format:fix": "oxfmt",
     "test": "vitest run"
   },
   "dependencies": {
