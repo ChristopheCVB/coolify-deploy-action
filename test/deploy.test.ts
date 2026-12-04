@@ -41,9 +41,7 @@ async function runAction(inputs: Record<string, string>) {
     env: {
       ...process.env,
       NODE_EXTRA_CA_CERTS: mock.ca,
-      ...Object.fromEntries(
-        Object.entries(inputEnv).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value]),
-      ),
+      ...Object.fromEntries(Object.entries(inputEnv).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value])),
     },
   });
   let logs = "";
@@ -75,61 +73,49 @@ test("triggers a deployment for a list of UUIDs without looking up status", asyn
   expect(request.body).toBe("{}");
 });
 
-test.each(["true", "1", "TrUe", "ON", "YeS"])(
-  "triggers a forced deployment for a list of tags with force=%s",
-  async (force) => {
-    const result = await runAction({ tag: "release/1+stable,release/2&test", force });
+test.each(["true", "1", "TrUe", "ON", "YeS"])("triggers a forced deployment for a list of tags with force=%s", async (force) => {
+  const result = await runAction({ tag: "release/1+stable,release/2&test", force });
 
-    expect(result.code, result.logs).toBe(0);
-    expect(mock.requests).toHaveLength(1);
-    expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-      force: "1",
-      tag: "release/1+stable,release/2&test",
-    });
-  },
-);
+  expect(result.code, result.logs).toBe(0);
+  expect(mock.requests).toHaveLength(1);
+  expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
+    force: "1",
+    tag: "release/1+stable,release/2&test",
+  });
+});
 
-test.each(["1", "123", "2147483647"])(
-  "triggers pull request preview %s for an application UUID",
-  async (pr) => {
-    const result = await runAction({ uuid: "preview-resource", pr, force: "false" });
+test.each(["1", "123", "2147483647"])("triggers pull request preview %s for an application UUID", async (pr) => {
+  const result = await runAction({ uuid: "preview-resource", pr, force: "false" });
 
-    expect(result.code, result.logs).toBe(0);
-    expect(mock.requests).toHaveLength(1);
-    expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-      force: "0",
-      uuid: "preview-resource",
-      pr,
-    });
-  },
-);
+  expect(result.code, result.logs).toBe(0);
+  expect(mock.requests).toHaveLength(1);
+  expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
+    force: "0",
+    uuid: "preview-resource",
+    pr,
+  });
+});
 
 test.each([
   ["no selector", {}, "Provide either uuid or tag"],
   ["UUID and tag", { uuid: "resource-1", tag: "release" }, "Cannot use both uuid and tag"],
   ["PR without UUID", { pr: "123" }, "Pull request deployments require uuid"],
   ["PR and tag", { pr: "123", tag: "release" }, "Cannot use both tag and pr"],
-] satisfies Array<[string, Record<string, string>, string]>)(
-  "rejects %s before contacting Coolify",
-  async (_selection, inputs, error) => {
-    const result = await runAction(inputs);
+] satisfies Array<[string, Record<string, string>, string]>)("rejects %s before contacting Coolify", async (_selection, inputs, error) => {
+  const result = await runAction(inputs);
 
-    expect(result.code, result.logs).toBe(1);
-    expect(result.logs).toContain(error);
-    expect(mock.requests).toHaveLength(0);
-  },
-);
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain(error);
+  expect(mock.requests).toHaveLength(0);
+});
 
-test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])(
-  "rejects pull request number %s before contacting Coolify",
-  async (pr) => {
-    const result = await runAction({ uuid: "preview-resource", pr });
+test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])("rejects pull request number %s before contacting Coolify", async (pr) => {
+  const result = await runAction({ uuid: "preview-resource", pr });
 
-    expect(result.code, result.logs).toBe(1);
-    expect(result.logs).toContain("pr must be a decimal integer from 1 to 2147483647");
-    expect(mock.requests).toHaveLength(0);
-  },
-);
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain("pr must be a decimal integer from 1 to 2147483647");
+  expect(mock.requests).toHaveLength(0);
+});
 
 test("reports a rejected trigger without logging its token", async () => {
   respond = () => ({
@@ -175,10 +161,7 @@ test("waits for application deployments returned by a tag trigger", async () => 
   expect(result.logs).toContain("Tag deployment queued");
   expect(result.logs).toContain("Deployment Tagged application completed successfully");
   expect(result.logs).toContain("All 1 deployment(s) completed successfully");
-  expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
-    "POST /api/v1/deploy",
-    "GET /api/v1/deployments/deployment-1",
-  ]);
+  expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual(["POST /api/v1/deploy", "GET /api/v1/deployments/deployment-1"]);
   expect(mock.requests[1].headers.authorization).toBe(`Bearer ${token}`);
 });
 
@@ -194,18 +177,12 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
       return {
         status: 200,
         body: {
-          deployments: [
-            { deployment_uuid: "deployment-1" },
-            { deployment_uuid: "deployment-2" },
-            { message: "Service restart requested" },
-          ],
+          deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }, { message: "Service restart requested" }],
           details: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
         },
       };
     }
-    return url.pathname.endsWith("/deployment-2")
-      ? (secondDeployment.shift() ?? { status: 400, body: {} })
-      : { status: 200, body: { status: "successful" } };
+    return url.pathname.endsWith("/deployment-2") ? (secondDeployment.shift() ?? { status: 400, body: {} }) : { status: 200, body: { status: "successful" } };
   };
 
   const result = await runAction({
@@ -231,38 +208,33 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
   ]);
 });
 
-test.each(["failed", "cancelled", "cancelled-by-user", "skipped"])(
-  "stops immediately when a deployment is %s",
-  async (status) => {
-    let firstLookup = true;
-    respond = ({ method }) => {
-      if (method === "POST") {
-        return {
-          status: 200,
-          body: {
-            deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }],
-          },
-        };
-      }
-      if (!firstLookup) return { status: 200, body: { status: "finished" } };
-      firstLookup = false;
-      return { status: 200, body: { status, application_name: `App ${token}\n::warning::mock` } };
-    };
+test.each(["failed", "cancelled", "cancelled-by-user", "skipped"])("stops immediately when a deployment is %s", async (status) => {
+  let firstLookup = true;
+  respond = ({ method }) => {
+    if (method === "POST") {
+      return {
+        status: 200,
+        body: {
+          deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }],
+        },
+      };
+    }
+    if (!firstLookup) return { status: 200, body: { status: "finished" } };
+    firstLookup = false;
+    return { status: 200, body: { status, application_name: `App ${token}\n::warning::mock` } };
+  };
 
-    const result = await runAction({
-      uuid: "resource-1,resource-2",
-      waitForDeploy: "true",
-      interval: "0.01",
-    });
+  const result = await runAction({
+    uuid: "resource-1,resource-2",
+    waitForDeploy: "true",
+    interval: "0.01",
+  });
 
-    expect(result.code, result.logs).toBe(1);
-    expect(result.logs).toContain(
-      `Deployment App [redacted]\\n::warning::mock failed with status: ${status}`,
-    );
-    expect(result.logs).not.toContain(token);
-    expect(mock.requests).toHaveLength(2);
-  },
-);
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain(`Deployment App [redacted]\\n::warning::mock failed with status: ${status}`);
+  expect(result.logs).not.toContain(token);
+  expect(mock.requests).toHaveLength(2);
+});
 
 test("fails waiting when Coolify only returns deployment messages", async () => {
   respond = () => ({ status: 200, body: { message: ["Service restart requested"] } });
@@ -283,9 +255,7 @@ test("starts the wait after trigger acceptance and pauses a full interval after 
       return queuedDeployment;
     }
     lookups.push(performance.now());
-    return lookups.length === 1
-      ? { status: 200, body: { status: "in_progress" }, bodyDelay: 150 }
-      : { status: 200, body: { status: "finished" } };
+    return lookups.length === 1 ? { status: 200, body: { status: "in_progress" }, bodyDelay: 150 } : { status: 200, body: { status: "finished" } };
   };
 
   const result = await runAction({
@@ -319,8 +289,7 @@ test("fails at the deadline when a status lookup sends headers but stalls readin
 });
 
 test("times out without starting another round when the default interval does not fit", async () => {
-  respond = ({ method }) =>
-    method === "POST" ? queuedDeployment : { status: 200, body: { status: "queued" } };
+  respond = ({ method }) => (method === "POST" ? queuedDeployment : { status: 200, body: { status: "queued" } });
 
   const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
 

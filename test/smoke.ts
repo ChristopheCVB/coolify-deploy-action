@@ -9,13 +9,7 @@ const { domain } = await startCoolifyMock(directory, ({ method, url, headers, bo
   const record = (request: string) => appendFileSync(join(directory, "requests"), `${request}\n`);
 
   if (headers.authorization === "Bearer smoke-coolify-token") {
-    if (
-      method === "POST" &&
-      url.pathname === "/api/v1/deploy" &&
-      url.searchParams.size === 2 &&
-      url.searchParams.get("force") === "0" &&
-      body === "{}"
-    ) {
+    if (method === "POST" && url.pathname === "/api/v1/deploy" && url.searchParams.size === 2 && url.searchParams.get("force") === "0" && body === "{}") {
       if (url.searchParams.get("uuid") === "smoke-resource") {
         record("trigger-only");
         return { status: 200, body: { deployments: [{ deployment_uuid: "trigger-only" }] } };

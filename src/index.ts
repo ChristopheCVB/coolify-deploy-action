@@ -19,17 +19,10 @@ const inputs = z
   .refine(({ tag, pr }) => !(tag && pr), "Cannot use both tag and pr")
   .refine(({ uuid, tag, pr }) => !pr || !!uuid || !!tag, "Pull request deployments require uuid")
   .refine(({ uuid, tag, pr }) => !!uuid || !!tag || !!pr, "Provide either uuid or tag")
-  .refine(
-    ({ pr }) => !pr || (!/[^0-9]/.test(pr) && Number(pr) >= 1 && Number(pr) <= 2_147_483_647),
-    "pr must be a decimal integer from 1 to 2147483647",
-  );
+  .refine(({ pr }) => !pr || (!/[^0-9]/.test(pr) && Number(pr) >= 1 && Number(pr) <= 2_147_483_647), "pr must be a decimal integer from 1 to 2147483647");
 
 function safeLog(message: string) {
-  const redacted = token
-    ? message
-        .replaceAll(token, "[redacted]")
-        .replaceAll(JSON.stringify(token).slice(1, -1), "[redacted]")
-    : message;
+  const redacted = token ? message.replaceAll(token, "[redacted]").replaceAll(JSON.stringify(token).slice(1, -1), "[redacted]") : message;
   // Keep the API response from introducing GitHub Actions workflow commands.
   return redacted.replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("##[", "#\\#[");
 }
@@ -70,11 +63,7 @@ async function lookupStatus(url: URL, id: string, signal: AbortSignal) {
   return undefined;
 }
 
-async function waitForDeploy(
-  url: URL,
-  body: string,
-  { timeout, interval }: z.infer<typeof waitOptions>,
-) {
+async function waitForDeploy(url: URL, body: string, { timeout, interval }: z.infer<typeof waitOptions>) {
   const deadline = performance.now() + timeout;
   const signal = AbortSignal.timeout(timeout);
 
@@ -103,10 +92,7 @@ async function waitForDeploy(
       if (signal.aborted || performance.now() >= deadline) break polling;
       if (deployment === undefined) continue;
       const status = typeof deployment?.status === "string" ? deployment.status : "unknown";
-      const name =
-        typeof deployment?.application_name === "string" && deployment.application_name.trim()
-          ? deployment.application_name
-          : id;
+      const name = typeof deployment?.application_name === "string" && deployment.application_name.trim() ? deployment.application_name : id;
       if (status === "finished" || status === "successful") {
         pending.delete(id);
         consola.info(safeLog(`Deployment ${name} completed successfully`));
@@ -127,9 +113,7 @@ async function waitForDeploy(
     await sleep(interval);
   }
   if (pending.size) {
-    throw new Error(
-      `Deployment timeout reached after ${timeout / 1000}s (${total - pending.size} of ${total} completed)`,
-    );
+    throw new Error(`Deployment timeout reached after ${timeout / 1000}s (${total - pending.size} of ${total} completed)`);
   }
   consola.info(`All ${total} deployment(s) completed successfully`);
 }
@@ -191,12 +175,7 @@ async function run() {
 }
 
 run().catch((error: unknown) => {
-  const message =
-    error instanceof z.ZodError
-      ? error.issues.map((issue) => issue.message).join(", ")
-      : error instanceof Error
-        ? error.message
-        : String(error);
+  const message = error instanceof z.ZodError ? error.issues.map((issue) => issue.message).join(", ") : error instanceof Error ? error.message : String(error);
   consola.error(`Error: ${safeLog(message)}`);
   process.exitCode = 1;
 });

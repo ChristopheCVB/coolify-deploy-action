@@ -1,4 +1,5 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 160,
   "ignorePatterns": [".agents/**", "dist/**", "**/*.md", "pnpm-lock.yaml", "skills-lock.json"]
 }
