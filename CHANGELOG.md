@@ -1,5 +1,21 @@
 # Changelog
 
+## [5.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/compare/v4.0.0...v5.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* Supply exactly one of uuid or tag. Pull request previews require uuid with a valid pr number. Self-hosted runners need v2.327.1 or later. For a private Coolify CA, set NODE_EXTRA_CA_CERTS to its PEM file on the action step. Waiting now tracks tagged application deployments, fails on cancelled-by-user, and applies the timeout to the full wait, including API lookups.
+
+### Features
+
+* migrate the Coolify deploy action to TypeScript ([9c2665a](https://github.com/ChristopheCVB/coolify-deploy-action/commit/9c2665a1915194bd4d7fe76ccf7593ce3f9cb015)), closes [#21](https://github.com/ChristopheCVB/coolify-deploy-action/issues/21) [#22](https://github.com/ChristopheCVB/coolify-deploy-action/issues/22) [#23](https://github.com/ChristopheCVB/coolify-deploy-action/issues/23) [#24](https://github.com/ChristopheCVB/coolify-deploy-action/issues/24) [#25](https://github.com/ChristopheCVB/coolify-deploy-action/issues/25)
+
+
+### Bug Fixes
+
+* address v5 action review feedback ([#32](https://github.com/ChristopheCVB/coolify-deploy-action/issues/32)) ([8e860b8](https://github.com/ChristopheCVB/coolify-deploy-action/commit/8e860b8e6617843d289589be89a31566e0527278))
+
 ## [4.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/compare/v3.1.0...v4.0.0) (2026-09-07)
 
 
