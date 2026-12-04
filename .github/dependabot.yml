@@ -8,7 +8,7 @@ updates:
 
     cooldown:
       default-days: 6
-    
+
     labels:
       - "dependencies"
       - "github-actions"
@@ -31,11 +31,17 @@ updates:
       time: "10:00" # (UTC)
 
     cooldown:
-      default-days: 6
+      default-days: 7
 
     labels:
       - "dependencies"
+      - "node"
 
     commit-message:
-      prefix: "chore"
+      prefix: "fix"
+      prefix-development: "chore"
       include: "scope"
+
+    ignore:
+      - dependency-name: "@types/node"
+        versions: [">=25"]

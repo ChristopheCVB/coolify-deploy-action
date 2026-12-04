@@ -10,13 +10,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.3
+          auto_update: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
-      - run: pnpm format:check
+      - run: pnpm format
+      - run: pnpm typecheck
       - run: pnpm test
       - name: Verify the committed JavaScript
         run: |
@@ -29,13 +30,13 @@ jobs:
     name: Packaged action smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the HTTPS mock
         id: mock
         run: |
           mock_dir="$RUNNER_TEMP/coolify-smoke"
           mkdir "$mock_dir"
-          node test/smoke.mjs "$mock_dir" > "$mock_dir/server.log" 2>&1 &
+          node test/smoke.ts "$mock_dir" > "$mock_dir/server.log" 2>&1 &
           server_pid=$!
           for attempt in {1..50}; do
             if [[ -f "$mock_dir/ready" ]]; then

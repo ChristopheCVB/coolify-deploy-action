@@ -1,2 +1,3 @@
 # Use mise for the pnpm pin so GitHub can read the single-document lockfile.
 pmOnFail: ignore
+minimumReleaseAge: 10080

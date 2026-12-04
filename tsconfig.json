@@ -4,9 +4,8 @@
     "target": "ES2024",
     "types": ["node"],
     "strict": true,
-    "rootDir": "src",
-    "outDir": "dist",
-    "noEmitOnError": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "rolldown.config.ts", "vitest.config.ts"]
 }

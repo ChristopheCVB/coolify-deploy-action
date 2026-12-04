@@ -1,19 +1,15 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startCoolifyMock } from "./coolify-mock.mjs";
+import { startCoolifyMock } from "./coolify-mock.ts";
 
 const directory = process.argv[2];
+const output = process.env.GITHUB_OUTPUT;
+if (!directory || !output) throw new Error("Provide a mock directory and GITHUB_OUTPUT");
 const { domain } = await startCoolifyMock(directory, ({ method, url, headers, body }) => {
-  const record = (request) => appendFileSync(join(directory, "requests"), `${request}\n`);
+  const record = (request: string) => appendFileSync(join(directory, "requests"), `${request}\n`);
 
   if (headers.authorization === "Bearer smoke-coolify-token") {
-    if (
-      method === "POST" &&
-      url.pathname === "/api/v1/deploy" &&
-      url.searchParams.size === 2 &&
-      url.searchParams.get("force") === "0" &&
-      body === "{}"
-    ) {
+    if (method === "POST" && url.pathname === "/api/v1/deploy" && url.searchParams.size === 2 && url.searchParams.get("force") === "0" && body === "{}") {
       if (url.searchParams.get("uuid") === "smoke-resource") {
         record("trigger-only");
         return { status: 200, body: { deployments: [{ deployment_uuid: "trigger-only" }] } };
@@ -32,5 +28,5 @@ const { domain } = await startCoolifyMock(directory, ({ method, url, headers, bo
   return { status: 400, body: { message: "Unexpected request to the smoke mock" } };
 });
 
-appendFileSync(process.env.GITHUB_OUTPUT, `domain=${domain}\n`);
+appendFileSync(output, `domain=${domain}\n`);
 writeFileSync(join(directory, "ready"), "");
