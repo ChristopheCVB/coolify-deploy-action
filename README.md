@@ -205,3 +205,17 @@ jobs:
 - **Runner** with Bash and `curl`. The wait step also requires `jq`.
 
 Coolify `v4.2.0` and later require `POST` for `/api/v1/deploy`. Use `v4.0.0` or later of this action with those Coolify versions. [Coolify v4.2.0 routes](https://github.com/coollabsio/coolify/blob/v4.2.0/routes/api.php#L86-L87) · [Action v4.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/releases/tag/v4.0.0)
+
+## Development
+
+Install [mise](https://mise.jdx.dev/installing-mise.html) v2026.12.3 to match CI.
+Mise reads the pinned Node and pnpm versions from `package.json`.
+
+```sh
+mise trust
+mise install
+mise exec -- pnpm install --frozen-lockfile
+mise exec -- pnpm lint
+mise exec -- pnpm format:check
+mise exec -- pnpm test
+```

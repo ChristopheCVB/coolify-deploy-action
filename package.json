@@ -1,0 +1,22 @@
+{
+  "name": "coolify-deploy-action",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --no-error-on-unmatched-pattern",
+    "format:check": "oxfmt --check package.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "24.22.3"
+  },
+  "packageManager": "pnpm@12.21.0"
+}
