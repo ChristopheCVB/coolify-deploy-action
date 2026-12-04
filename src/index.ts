@@ -1,7 +1,28 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { consola } from "consola/basic";
+import { z } from "zod";
 
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+const inputs = z
+  .object({
+    token: z.string().min(1, "Provide a Coolify API token"),
+    domain: z.string().default("app.coolify.io"),
+    uuid: z.string().optional(),
+    tag: z.string().optional(),
+    pr: z.string().optional(),
+    force: z.string().optional(),
+    waitForDeploy: z.string().optional(),
+  })
+  .refine(({ uuid, tag }) => !(uuid && tag), "Cannot use both uuid and tag")
+  .refine(({ tag, pr }) => !(tag && pr), "Cannot use both tag and pr")
+  .refine(({ uuid, tag, pr }) => !pr || !!uuid || !!tag, "Pull request deployments require uuid")
+  .refine(({ uuid, tag, pr }) => !!uuid || !!tag || !!pr, "Provide either uuid or tag")
+  .refine(
+    ({ pr }) => !pr || (!/[^0-9]/.test(pr) && Number(pr) >= 1 && Number(pr) <= 2_147_483_647),
+    "pr must be a decimal integer from 1 to 2147483647",
+  );
 
 function safeLog(message: string) {
   const redacted = token
@@ -13,14 +34,22 @@ function safeLog(message: string) {
   return redacted.replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("##[", "#\\#[");
 }
 
-function delayInMilliseconds(input: "timeout" | "interval", defaultSeconds: number) {
-  const seconds = Number(process.env[`INPUT_${input.toUpperCase()}`] ?? defaultSeconds);
-  const delay = Math.ceil(seconds * 1000);
-  if (!Number.isFinite(delay) || seconds < 0 || delay > 2_147_483_647) {
-    throw new Error(`${input} must be a non-negative number of seconds within Node's timer limit`);
-  }
-  return delay;
+function delayInMilliseconds(input: "timeout" | "interval", defaultSeconds: string) {
+  return z
+    .string()
+    .default(defaultSeconds)
+    .transform(Number)
+    .refine(
+      (seconds) => seconds >= 0 && Math.ceil(seconds * 1000) <= 2_147_483_647,
+      `${input} must be a non-negative number of seconds within Node's timer limit`,
+    )
+    .transform((seconds) => Math.ceil(seconds * 1000));
 }
+
+const waitOptions = z.object({
+  timeout: delayInMilliseconds("timeout", "300"),
+  interval: delayInMilliseconds("interval", "10"),
+});
 
 type DeploymentStatus = { status?: unknown; application_name?: unknown } | null;
 
@@ -33,17 +62,19 @@ async function lookupStatus(url: URL, id: string, signal: AbortSignal) {
     });
     if (response.status === 200) return (await response.json()) as DeploymentStatus;
 
-    console.log(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
+    consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
     await response.body?.cancel();
   } catch {
-    if (!signal.aborted) console.log(safeLog(`Failed to read status for deployment ${id}`));
+    if (!signal.aborted) consola.info(safeLog(`Failed to read status for deployment ${id}`));
   }
   return undefined;
 }
 
-async function waitForDeploy(url: URL, body: string) {
-  const timeout = delayInMilliseconds("timeout", 300);
-  const interval = delayInMilliseconds("interval", 10);
+async function waitForDeploy(
+  url: URL,
+  body: string,
+  { timeout, interval }: z.infer<typeof waitOptions>,
+) {
   const deadline = performance.now() + timeout;
   const signal = AbortSignal.timeout(timeout);
 
@@ -64,7 +95,7 @@ async function waitForDeploy(url: URL, body: string) {
   if (!pending.size) throw new Error("Coolify returned no trackable deployment UUIDs");
 
   const total = pending.size;
-  console.log(`Waiting for ${total} deployment(s) to complete`);
+  consola.info(`Waiting for ${total} deployment(s) to complete`);
   polling: while (pending.size) {
     for (const id of pending) {
       if (performance.now() >= deadline) break polling;
@@ -78,14 +109,14 @@ async function waitForDeploy(url: URL, body: string) {
           : id;
       if (status === "finished" || status === "successful") {
         pending.delete(id);
-        console.log(safeLog(`Deployment ${name} completed successfully`));
+        consola.info(safeLog(`Deployment ${name} completed successfully`));
       } else if (["failed", "cancelled", "cancelled-by-user", "skipped"].includes(status)) {
         throw new Error(`Deployment ${name} failed with status: ${status}`);
       } else {
-        console.log(safeLog(`Deployment ${name} status: ${status}`));
+        consola.info(safeLog(`Deployment ${name} status: ${status}`));
       }
     }
-    console.log(`Deployment progress: ${total - pending.size} of ${total} completed`);
+    consola.info(`Deployment progress: ${total - pending.size} of ${total} completed`);
     if (!pending.size) break;
 
     const remaining = Math.ceil(deadline - performance.now());
@@ -100,26 +131,33 @@ async function waitForDeploy(url: URL, body: string) {
       `Deployment timeout reached after ${timeout / 1000}s (${total - pending.size} of ${total} completed)`,
     );
   }
-  console.log(`All ${total} deployment(s) completed successfully`);
+  consola.info(`All ${total} deployment(s) completed successfully`);
 }
 
 async function run() {
   const {
-    INPUT_DOMAIN: domain = "app.coolify.io",
-    INPUT_UUID: uuid,
-    INPUT_TAG: tag,
-    INPUT_PR: pr,
-    INPUT_FORCE: force,
-  } = process.env;
-
-  if (!token) throw new Error("Provide a Coolify API token");
-  if (uuid && tag) throw new Error("Cannot use both uuid and tag");
-  if (tag && pr) throw new Error("Cannot use both tag and pr");
-  if (pr && !uuid) throw new Error("Pull request deployments require uuid");
-  if (!uuid && !tag) throw new Error("Provide either uuid or tag");
-  if (pr && (/[^0-9]/.test(pr) || Number(pr) < 1 || Number(pr) > 2_147_483_647)) {
-    throw new Error("pr must be a decimal integer from 1 to 2147483647");
-  }
+    domain,
+    uuid,
+    tag,
+    pr,
+    force,
+    waitForDeploy: shouldWait,
+  } = inputs.parse({
+    token,
+    domain: process.env.INPUT_DOMAIN,
+    uuid: process.env.INPUT_UUID,
+    tag: process.env.INPUT_TAG,
+    pr: process.env.INPUT_PR,
+    force: process.env.INPUT_FORCE,
+    waitForDeploy: process.env.INPUT_WAITFORDEPLOY,
+  });
+  const wait =
+    shouldWait === "true"
+      ? waitOptions.parse({
+          timeout: process.env.INPUT_TIMEOUT,
+          interval: process.env.INPUT_INTERVAL,
+        })
+      : undefined;
 
   const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/deploy`);
   // Older Coolify versions treat the nonempty string "false" as true.
@@ -129,30 +167,36 @@ async function run() {
   if (tag) url.searchParams.set("tag", tag);
   if (pr) url.searchParams.set("pr", pr);
 
-  console.log("Deploying to Coolify...");
+  consola.info("Deploying to Coolify...");
   const response = await fetch(url, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
     body: "{}",
     redirect: "manual",
   });
-  console.log(`Response status: ${response.status}`);
+  consola.info(`Response status: ${response.status}`);
   const body = await response.text().catch((error: unknown) => {
     if (response.status === 200) throw error;
     return "[unavailable]";
   });
-  console.log(`Response body: ${safeLog(body)}`);
+  consola.info(`Response body: ${safeLog(body)}`);
   if (response.status !== 200) {
     throw new Error(`Deployment request failed with HTTP status: ${response.status}`);
   }
-  if (process.env.INPUT_WAITFORDEPLOY === "true") {
-    await waitForDeploy(url, body);
+  if (wait) {
+    await waitForDeploy(url, body, wait);
     return;
   }
-  console.log("Deployment request sent successfully (not waiting for completion)");
+  consola.info("Deployment request sent successfully (not waiting for completion)");
 }
 
 run().catch((error: unknown) => {
-  console.error(`Error: ${safeLog(error instanceof Error ? error.message : String(error))}`);
+  const message =
+    error instanceof z.ZodError
+      ? error.issues.map((issue) => issue.message).join(", ")
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  consola.error(`Error: ${safeLog(message)}`);
   process.exitCode = 1;
 });

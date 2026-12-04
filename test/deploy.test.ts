@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { startCoolifyMock } from "./coolify-mock.mjs";
+import { startCoolifyMock, type Respond } from "./coolify-mock.ts";
 
 const token = 'test-coolify-token-with-"quote"';
 const directory = mkdtempSync(join(tmpdir(), "coolify-deploy-test-"));
@@ -16,8 +16,8 @@ const queuedDeployment = {
     deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }],
   },
 };
-let mock;
-let respond;
+let mock: Awaited<ReturnType<typeof startCoolifyMock>>;
+let respond: Respond;
 
 beforeAll(async () => {
   mock = await startCoolifyMock(directory, (request) => respond(request));
@@ -33,7 +33,7 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function runAction(inputs) {
+async function runAction(inputs: Record<string, string>) {
   const entryPoint = new URL("../dist/index.js", import.meta.url);
   const inputEnv = { token, domain: mock.domain, ...inputs };
   const child = spawn(process.execPath, [fileURLToPath(entryPoint)], {
@@ -109,13 +109,16 @@ test.each([
   ["UUID and tag", { uuid: "resource-1", tag: "release" }, "Cannot use both uuid and tag"],
   ["PR without UUID", { pr: "123" }, "Pull request deployments require uuid"],
   ["PR and tag", { pr: "123", tag: "release" }, "Cannot use both tag and pr"],
-])("rejects %s before contacting Coolify", async (_selection, inputs, error) => {
-  const result = await runAction(inputs);
+] satisfies Array<[string, Record<string, string>, string]>)(
+  "rejects %s before contacting Coolify",
+  async (_selection, inputs, error) => {
+    const result = await runAction(inputs);
 
-  expect(result.code, result.logs).toBe(1);
-  expect(result.logs).toContain(error);
-  expect(mock.requests).toHaveLength(0);
-});
+    expect(result.code, result.logs).toBe(1);
+    expect(result.logs).toContain(error);
+    expect(mock.requests).toHaveLength(0);
+  },
+);
 
 test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])(
   "rejects pull request number %s before contacting Coolify",
@@ -273,7 +276,7 @@ test("fails waiting when Coolify only returns deployment messages", async () => 
 });
 
 test("starts the wait after trigger acceptance and pauses a full interval after an unfinished round", async () => {
-  const lookups = [];
+  const lookups: number[] = [];
   respond = async ({ method }) => {
     if (method === "POST") {
       await sleep(900);
@@ -324,4 +327,23 @@ test("times out without starting another round when the default interval does no
   expect(result.code, result.logs).toBe(1);
   expect(result.logs).toContain("Deployment timeout reached after 0.5s (0 of 1 completed)");
   expect(mock.requests).toHaveLength(2);
+});
+
+test.each([
+  ["timeout", "garbage"],
+  ["interval", "-1"],
+  ["interval", "2147484"],
+])("rejects invalid %s before starting a deployment that waits", async (input, value) => {
+  const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", [input]: value });
+
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain(`${input} must be a non-negative number of seconds`);
+  expect(mock.requests).toHaveLength(0);
+});
+
+test("ignores waiting intervals when only triggering a deployment", async () => {
+  const result = await runAction({ uuid: "resource-1", timeout: "invalid", interval: "-1" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(mock.requests).toHaveLength(1);
 });

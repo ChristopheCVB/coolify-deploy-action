@@ -89,7 +89,7 @@ Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check t
 
 ## Deployment Status
 
-By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
+By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅
@@ -210,15 +210,18 @@ jobs:
 
 ## Development
 
-Install [mise](https://mise.jdx.dev/installing-mise.html) v2026.12.3 to match CI.
-Mise reads the pinned Node and pnpm versions from `package.json`. The tests use OpenSSL to create a certificate for the local HTTPS mock.
+Install a recent stable [mise](https://mise.jdx.dev/installing-mise.html). CI selects the latest stable mise release at least 24 hours old.
+Mise reads the pinned Node and pnpm versions from `package.json`. pnpm selects dependencies that were published at least seven days ago. The tests use OpenSSL to create a certificate for the local HTTPS mock.
 
 ```sh
 mise trust
 mise install
 mise exec -- pnpm install --frozen-lockfile
 mise exec -- pnpm lint
-mise exec -- pnpm format:check
+mise exec -- pnpm format
+mise exec -- pnpm typecheck
 mise exec -- pnpm build
 mise exec -- pnpm test
 ```
+
+Run `pnpm lint:fix` or `pnpm format:fix` to apply fixes. Commit `dist/index.js` after rebuilding changes to the runtime code or its dependencies. The [bundling decision](docs/adr/0001-ship-a-self-contained-action-bundle.md) explains how the action is distributed.
