@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 export async function startCoolifyMock(directory, respond) {
   const ca = join(directory, "coolify.pem");
@@ -43,8 +44,12 @@ export async function startCoolifyMock(directory, respond) {
         body,
       };
       requests.push(received);
-      const { status, body: result } = await respond(received);
+      const { status, body: result, bodyDelay } = await respond(received);
       response.writeHead(status, { "Content-Type": "application/json" });
+      if (bodyDelay) {
+        response.flushHeaders();
+        await sleep(bodyDelay);
+      }
       response.end(JSON.stringify(result));
     },
   );

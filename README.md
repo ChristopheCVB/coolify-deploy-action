@@ -93,7 +93,7 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 
 ## Deployment Status
 
-When `waitForDeploy` is enabled, the action monitors these deployment statuses:
+When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅
@@ -102,6 +102,7 @@ When `waitForDeploy` is enabled, the action monitors these deployment statuses:
 ### Failed Statuses
 - `failed` - Deployment failed ❌
 - `cancelled` - Deployment was cancelled ❌
+- `cancelled-by-user` - Deployment was cancelled by a user ❌
 - `skipped` - Deployment was skipped ❌
 
 ### In Progress Statuses
@@ -112,7 +113,7 @@ When `waitForDeploy` is enabled, the action monitors these deployment statuses:
 - `processing` - Deployment is being processed ⏳
 
 ### Unknown Statuses
-- Any other status will be treated as unknown and the action will continue waiting ⚠️
+- The action retries unsuccessful status lookups and unknown statuses until the timeout expires. ⚠️
 
 ## Example Workflows
 
@@ -202,7 +203,7 @@ jobs:
 ## Requirements
 
 - **Triggering a deployment** requires Coolify `v4.0.0-beta.298` or later for `POST /api/v1/deploy`. Use either `uuid` or `tag`. A pull request deployment uses `uuid` with `pr` and requires Coolify `v4.0.0-beta.402` or later. [Deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35) · [Pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)
-- **Waiting for a deployment** with `waitForDeploy: true` requires Coolify `v4.0.0-beta.307` or later for `GET /api/v1/deployments/{uuid}`. The action reads `deployments[].deployment_uuid` from the trigger response. Use an application UUID for deployments you want to wait on. Coolify's tag response puts deployment UUIDs under `details[]`, outside the field the action reads. [Status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53) · [Tag response](https://github.com/coollabsio/coolify/blob/v4.7.10/app/Http/Controllers/Api/DeployController.php#L528-L534)
+- **Waiting for a deployment** with `waitForDeploy: true` requires Coolify `v4.0.0-beta.307` or later for `GET /api/v1/deployments/{uuid}`. The action tracks UUIDs from both `deployments[]` and `details[]`, so waiting works with UUID and tag deployments. [Status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53) · [Tag response](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/app/Http/Controllers/Api/DeployController.php#L272-L278)
 - **API token** with permission to deploy and, if waiting is enabled, to read deployment status. On current Coolify versions these token permissions are `deploy` and `read`. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
 - **Runner** with bundled Node 24 support. Self-hosted runners require version v2.327.1 or later.
 

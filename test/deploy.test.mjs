@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { startCoolifyMock } from "./coolify-mock.mjs";
@@ -35,6 +36,7 @@ async function runAction(inputs) {
   const entryPoint = new URL("../dist/index.js", import.meta.url);
   const inputEnv = { token, domain: mock.domain, ...inputs };
   const child = spawn(process.execPath, [fileURLToPath(entryPoint)], {
+    timeout: 4_000,
     env: {
       ...process.env,
       NODE_EXTRA_CA_CERTS: mock.ca,
@@ -122,4 +124,180 @@ test("reports a rejected trigger without logging its token", async () => {
   expect(result.logs).not.toContain(token);
   expect(result.logs).not.toContain(JSON.stringify(token).slice(1, -1));
   expect(mock.requests).toHaveLength(1);
+});
+
+test("waits for application deployments returned by a tag trigger", async () => {
+  respond = ({ method }) =>
+    method === "POST"
+      ? {
+          status: 200,
+          body: {
+            message: ["Tag deployment queued"],
+            details: [{ resource_uuid: "resource-1", deployment_uuid: "deployment-1" }],
+          },
+        }
+      : { status: 200, body: { status: "finished", application_name: "Tagged application" } };
+
+  const result = await runAction({ tag: "release", waitForDeploy: "true" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Tag deployment queued");
+  expect(result.logs).toContain("Deployment Tagged application completed successfully");
+  expect(result.logs).toContain("All 1 deployment(s) completed successfully");
+  expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
+    "POST /api/v1/deploy",
+    "GET /api/v1/deployments/deployment-1",
+  ]);
+  expect(mock.requests[1].headers.authorization).toBe(`Bearer ${token}`);
+});
+
+test("keeps polling only pending deployment UUIDs through unsuccessful lookups and unknown statuses", async () => {
+  const secondDeployment = [
+    { status: 503, body: { message: "Try again" } },
+    { status: 200, body: { status: "unknown-to-this-action" } },
+    { status: 200, body: { status: "queued" } },
+    { status: 200, body: { status: "finished" } },
+  ];
+  respond = ({ method, url }) => {
+    if (method === "POST") {
+      return {
+        status: 200,
+        body: {
+          deployments: [
+            { deployment_uuid: "deployment-1" },
+            { deployment_uuid: "deployment-2" },
+            { message: "Service restart requested" },
+          ],
+          details: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
+        },
+      };
+    }
+    return url.pathname.endsWith("/deployment-2")
+      ? (secondDeployment.shift() ?? { status: 400, body: {} })
+      : { status: 200, body: { status: "successful" } };
+  };
+
+  const result = await runAction({
+    uuid: "resource-1,resource-2",
+    waitForDeploy: "true",
+    interval: "0.01",
+    timeout: "2",
+  });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Deployment deployment-1 completed successfully");
+  expect(result.logs).toContain("Deployment progress: 2 of 3 completed");
+  expect(result.logs).toContain("HTTP 503");
+  expect(result.logs).toContain("unknown-to-this-action");
+  expect(result.logs).toContain("queued");
+  expect(result.logs).toContain("All 3 deployment(s) completed successfully");
+  expect(mock.requests.map(({ url }) => url.pathname)).toEqual([
+    "/api/v1/deploy",
+    "/api/v1/deployments/deployment-1",
+    "/api/v1/deployments/deployment-2",
+    "/api/v1/deployments/deployment-3",
+    ...Array(3).fill("/api/v1/deployments/deployment-2"),
+  ]);
+});
+
+test.each(["failed", "cancelled", "cancelled-by-user", "skipped"])(
+  "stops immediately when a deployment is %s",
+  async (status) => {
+    let firstLookup = true;
+    respond = ({ method }) => {
+      if (method === "POST") {
+        return {
+          status: 200,
+          body: {
+            deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }],
+          },
+        };
+      }
+      if (!firstLookup) return { status: 200, body: { status: "finished" } };
+      firstLookup = false;
+      return { status: 200, body: { status, application_name: `App ${token}\n::warning::mock` } };
+    };
+
+    const result = await runAction({
+      uuid: "resource-1,resource-2",
+      waitForDeploy: "true",
+      interval: "0.01",
+    });
+
+    expect(result.code, result.logs).toBe(1);
+    expect(result.logs).toContain(
+      `Deployment App [redacted]\\n::warning::mock failed with status: ${status}`,
+    );
+    expect(result.logs).not.toContain(token);
+    expect(mock.requests).toHaveLength(2);
+  },
+);
+
+test("fails waiting when Coolify only returns deployment messages", async () => {
+  respond = () => ({ status: 200, body: { message: ["Service restart requested"] } });
+
+  const result = await runAction({ tag: "release", waitForDeploy: "true" });
+
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain("Service restart requested");
+  expect(result.logs).toContain("no trackable deployment UUIDs");
+  expect(mock.requests).toHaveLength(1);
+});
+
+test("starts the wait after trigger acceptance and pauses a full interval after an unfinished round", async () => {
+  const lookups = [];
+  respond = async ({ method }) => {
+    if (method === "POST") {
+      await sleep(900);
+      return { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } };
+    }
+    lookups.push(performance.now());
+    return lookups.length === 1
+      ? { status: 200, body: { status: "in_progress" }, bodyDelay: 150 }
+      : { status: 200, body: { status: "finished" } };
+  };
+
+  const result = await runAction({
+    uuid: "resource-1",
+    waitForDeploy: "true",
+    interval: "0.2",
+    timeout: "0.8",
+  });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(lookups).toHaveLength(2);
+  // Allow for millisecond timer rounding. The first lookup took at least 150 ms.
+  expect(lookups[1] - lookups[0]).toBeGreaterThanOrEqual(345);
+});
+
+test("fails at the deadline when a status lookup sends headers but stalls reading the body", async () => {
+  let lookupStarted = 0;
+  respond = ({ method }) => {
+    if (method === "POST") {
+      return { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } };
+    }
+    lookupStarted = performance.now();
+    return { status: 200, body: { status: "finished" }, bodyDelay: 1_500 };
+  };
+
+  const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
+  const lookupTime = performance.now() - lookupStarted;
+
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain("Deployment timeout reached after 0.5s");
+  expect(mock.requests).toHaveLength(2);
+  expect(lookupTime).toBeLessThan(1_200);
+});
+
+test("times out without starting another round when the default interval does not fit", async () => {
+  respond = ({ method }) =>
+    method === "POST"
+      ? { status: 200, body: { deployments: [{ deployment_uuid: "deployment-1" }] } }
+      : { status: 200, body: { status: "queued" } };
+
+  const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
+
+  expect(result.code, result.logs).toBe(1);
+  expect(result.logs).toContain("Deployment timeout reached after 0.5s (0 of 1 completed)");
+  expect(mock.requests).toHaveLength(2);
 });

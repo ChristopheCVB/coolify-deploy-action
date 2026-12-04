@@ -49,12 +49,25 @@ jobs:
           cat "$mock_dir/server.log"
           echo "Mock Coolify did not start"
           exit 1
-      - uses: ./
+      - name: Trigger a deployment without waiting
+        uses: ./
         env:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/coolify-smoke/coolify.pem
         with:
           token: smoke-coolify-token
           domain: ${{ steps.mock.outputs.domain }}
           uuid: smoke-resource
-      - name: Verify the HTTPS request
-        run: test "$(cat "$RUNNER_TEMP/coolify-smoke/requests")" = accepted
+      - name: Wait for a tag deployment
+        uses: ./
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/coolify-smoke/coolify.pem
+        with:
+          token: smoke-coolify-token
+          domain: ${{ steps.mock.outputs.domain }}
+          tag: smoke-tag
+          waitForDeploy: "true"
+          timeout: "5"
+      - name: Verify the HTTPS requests
+        run: |
+          printf '%s\n' trigger-only wait-trigger wait-status |
+            diff - "$RUNNER_TEMP/coolify-smoke/requests"
