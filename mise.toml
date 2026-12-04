@@ -1,0 +1,5 @@
+[tools]
+node = "{% set manifest = read_json(path='package.json') %}{{ manifest.engines.node }}"
+
+[settings]
+idiomatic_version_file_enable_tools = ["pnpm"]

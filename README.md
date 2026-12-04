@@ -2,13 +2,22 @@
 
 A reusable GitHub Action for deploying applications to Coolify with optional deployment waiting.
 
+## Upgrading to v5
+
+Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check the [requirements](#requirements).
+
+- **Runner**. The action uses the runner's bundled Node 24 and ships compiled JavaScript. Your workflow can invoke it directly without setting up Node or installing dependencies.
+- **Selectors**. Supply either `uuid` or `tag`. For a pull request preview, supply the application `uuid` and `pr`. The action rejects unsupported combinations before contacting Coolify.
+- **Waiting by tag**. Waiting tracks deployment UUIDs from both `deployments[]` and `details[]`. The action fails when Coolify returns no trackable UUIDs.
+- **Cancellation and timeout**. `cancelled-by-user` fails the wait immediately. The timeout starts after the accepted trigger and includes status requests and pauses, so a slow status request can hit the deadline.
+
 ## Usage
 
 ### Basic Usage
 
 ```yaml
 - name: Deploy to Coolify
-  uses: christophecvb/deploy-coolify-action@v1
+  uses: ChristopheCVB/coolify-deploy-action@v5.0.0
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
@@ -19,7 +28,7 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 
 ```yaml
 - name: Deploy by Tag
-  uses: christophecvb/deploy-coolify-action@v1
+  uses: ChristopheCVB/coolify-deploy-action@v5.0.0
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
@@ -30,10 +39,11 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 
 ```yaml
 - name: Deploy by PR
-  uses: christophecvb/deploy-coolify-action@v1
+  uses: ChristopheCVB/coolify-deploy-action@v5.0.0
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
+    uuid: 'your-uuid'
     pr: '123'
 ```
 
@@ -41,7 +51,7 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 
 ```yaml
 - name: Deploy Multiple Tags
-  uses: christophecvb/deploy-coolify-action@v1
+  uses: ChristopheCVB/coolify-deploy-action@v5.0.0
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
@@ -52,7 +62,7 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 
 ```yaml
 - name: Deploy and Wait
-  uses: christophecvb/deploy-coolify-action@v1
+  uses: ChristopheCVB/coolify-deploy-action@v5.0.0
   with:
     token: ${{ secrets.COOLIFY_API_TOKEN }}
     domain: 'your-coolify-domain.com'
@@ -69,30 +79,17 @@ A reusable GitHub Action for deploying applications to Coolify with optional dep
 |-------|-------------|----------|---------|
 | `token` | Coolify API token | ✅ Yes | - |
 | `domain` | Coolify domain (without https://) | ❌ No | `app.coolify.io` |
-| `uuid` | Resource UUID(s). Comma separated list is also accepted. | ⚠️ No* | - |
-| `tag` | Tag name(s) to deploy. Comma separated list is also accepted | ⚠️ No* | - |
-| `pr` | Pull Request Id for deploying specific PR builds. Cannot be used with tag parameter | ⚠️ No* | - |
-| `force` | Force rebuild (without cache) | ❌ No | `false` |
-| `waitForDeploy` | Wait for deployment to complete | ❌ No | `false` |
-| `timeout` | Timeout in seconds for deployment waiting | ❌ No | `300` |
-| `interval` | Interval in seconds for deployment waiting | ❌ No | `10` |
-
-*At least one of `uuid`, `tag`, or `pr` must be provided. `tag` and `pr` cannot be used together.
-
-## Features
-
-- **Multiple Deployment Methods**: Deploy by UUID, tag, or pull request
-- **Simple Deployment**: Just trigger a deployment without waiting
-- **Deployment Waiting**: Optionally wait for deployment completion
-- **Status Monitoring**: Monitors deployment status and provides feedback
-- **Timeout Handling**: Configurable timeout for deployment waiting
-- **Error Handling**: Proper error handling and exit codes
-- **Detailed Logging**: Comprehensive logging for debugging
-- **Parameter Validation**: Validates required parameters and prevents conflicts
+| `uuid` | Resource UUID or comma-separated list of UUIDs. Use an application UUID for a pull request preview. | Required unless using `tag` | - |
+| `tag` | Coolify tags as a comma-separated list or a single tag | Required unless using `uuid` | - |
+| `pr` | Pull request number for a preview deployment with `uuid`. Use a decimal integer from 1 to 2,147,483,647. | ❌ No | - |
+| `force` | Force rebuild without cache. Use `1`, `true`, `on`, or `yes` (case-insensitive) to enable. | ❌ No | `false` |
+| `waitForDeploy` | Wait for every tracked deployment to complete | ❌ No | `false` |
+| `timeout` | Wait deadline in seconds after Coolify accepts the trigger | ❌ No | `300` |
+| `interval` | Pause in seconds after each unfinished polling round | ❌ No | `10` |
 
 ## Deployment Status
 
-When `waitForDeploy` is enabled, the action monitors these deployment statuses:
+By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅
@@ -101,6 +98,7 @@ When `waitForDeploy` is enabled, the action monitors these deployment statuses:
 ### Failed Statuses
 - `failed` - Deployment failed ❌
 - `cancelled` - Deployment was cancelled ❌
+- `cancelled-by-user` - Deployment was cancelled by a user ❌
 - `skipped` - Deployment was skipped ❌
 
 ### In Progress Statuses
@@ -111,7 +109,7 @@ When `waitForDeploy` is enabled, the action monitors these deployment statuses:
 - `processing` - Deployment is being processed ⏳
 
 ### Unknown Statuses
-- Any other status will be treated as unknown and the action will continue waiting ⚠️
+- The action retries unsuccessful status lookups and unknown statuses until the timeout expires. ⚠️
 
 ## Example Workflows
 
@@ -129,7 +127,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy Application
-        uses: christophecvb/deploy-coolify-action@v1
+        uses: ChristopheCVB/coolify-deploy-action@v5.0.0
         with:
           token: ${{ secrets.COOLIFY_API_TOKEN }}
           domain: ${{ vars.COOLIFY_DOMAIN }}
@@ -154,10 +152,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy PR
-        uses: christophecvb/deploy-coolify-action@v1
+        uses: ChristopheCVB/coolify-deploy-action@v5.0.0
         with:
           token: ${{ secrets.COOLIFY_API_TOKEN }}
           domain: ${{ vars.COOLIFY_DOMAIN }}
+          uuid: ${{ vars.COOLIFY_APP_UUID }}
           pr: ${{ github.event.number }}
           force: true
           waitForDeploy: true
@@ -186,7 +185,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy Application
-        uses: christophecvb/deploy-coolify-action@v1
+        uses: ChristopheCVB/coolify-deploy-action@v5.0.0
         with:
           token: ${{ secrets.COOLIFY_API_TOKEN }}
           domain: ${{ vars.COOLIFY_DOMAIN }}
@@ -199,9 +198,27 @@ jobs:
 
 ## Requirements
 
-- **Triggering a deployment** requires Coolify `v4.0.0-beta.298` or later for `POST /api/v1/deploy`. Use either `uuid` or `tag`. A pull request deployment uses `uuid` with `pr` and requires Coolify `v4.0.0-beta.402` or later. [Deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35) · [Pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)
-- **Waiting for a deployment** with `waitForDeploy: true` requires Coolify `v4.0.0-beta.307` or later for `GET /api/v1/deployments/{uuid}`. The action reads `deployments[].deployment_uuid` from the trigger response. Use an application UUID for deployments you want to wait on. Coolify's tag response puts deployment UUIDs under `details[]`, outside the field the action reads. [Status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53) · [Tag response](https://github.com/coollabsio/coolify/blob/v4.7.10/app/Http/Controllers/Api/DeployController.php#L528-L534)
-- **API token** with permission to deploy and, if waiting is enabled, to read deployment status. On current Coolify versions these token permissions are `deploy` and `read`. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
-- **Runner** with Bash and `curl`. The wait step also requires `jq`.
+| Deployment mode | Minimum Coolify version |
+|-----------------|------------------------|
+| Trigger by UUID or tag | `v4.0.0-beta.298` ([deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35)) |
+| Trigger and wait by UUID or tag | `v4.0.0-beta.307` ([status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53), [tag response](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/app/Http/Controllers/Api/DeployController.php#L272-L278)) |
+| Pull request preview with or without waiting | `v4.0.0-beta.402` ([pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)) |
 
-Coolify `v4.2.0` and later require `POST` for `/api/v1/deploy`. Use `v4.0.0` or later of this action with those Coolify versions. [Coolify v4.2.0 routes](https://github.com/coollabsio/coolify/blob/v4.2.0/routes/api.php#L86-L87) · [Action v4.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/releases/tag/v4.0.0)
+- **Coolify API token** with access to the target resources. On current Coolify versions, the token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
+- **GitHub Actions runner** with bundled Node 24 support. Self-hosted runners require version `v2.327.1` or later. [GitHub Actions runner v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1)
+- **Private TLS CA**. If your Coolify server uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the action step's `env` to the path of a PEM file containing the CA certificate on the runner. [Node 24 certificate configuration](https://nodejs.org/download/release/v24.4.0/docs/api/cli.html#node_extra_ca_certsfile)
+
+## Development
+
+Install [mise](https://mise.jdx.dev/installing-mise.html) v2026.12.3 to match CI.
+Mise reads the pinned Node and pnpm versions from `package.json`. The tests use OpenSSL to create a certificate for the local HTTPS mock.
+
+```sh
+mise trust
+mise install
+mise exec -- pnpm install --frozen-lockfile
+mise exec -- pnpm lint
+mise exec -- pnpm format:check
+mise exec -- pnpm build
+mise exec -- pnpm test
+```

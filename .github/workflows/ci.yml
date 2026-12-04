@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.12.3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm test
+      - name: Verify the committed JavaScript
+        run: |
+          rm -rf dist
+          pnpm build
+          git diff --exit-code -- dist
+          test -z "$(git ls-files --others --exclude-standard -- dist)"
+
+  packaged-action:
+    name: Packaged action smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Start the HTTPS mock
+        id: mock
+        run: |
+          mock_dir="$RUNNER_TEMP/coolify-smoke"
+          mkdir "$mock_dir"
+          node test/smoke.mjs "$mock_dir" > "$mock_dir/server.log" 2>&1 &
+          server_pid=$!
+          for attempt in {1..50}; do
+            if [[ -f "$mock_dir/ready" ]]; then
+              exit 0
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          cat "$mock_dir/server.log"
+          echo "Mock Coolify did not start"
+          exit 1
+      - name: Trigger a deployment without waiting
+        uses: ./
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/coolify-smoke/coolify.pem
+        with:
+          token: smoke-coolify-token
+          domain: ${{ steps.mock.outputs.domain }}
+          uuid: smoke-resource
+      - name: Wait for a tag deployment
+        uses: ./
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/coolify-smoke/coolify.pem
+        with:
+          token: smoke-coolify-token
+          domain: ${{ steps.mock.outputs.domain }}
+          tag: smoke-tag
+          waitForDeploy: "true"
+          timeout: "5"
+      - name: Verify the HTTPS requests
+        run: |
+          printf '%s\n' trigger-only wait-trigger wait-status |
+            diff - "$RUNNER_TEMP/coolify-smoke/requests"
