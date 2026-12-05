@@ -1,8 +1,22 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { consola } from "consola/basic";
+import { format } from "node:util";
+import { createConsola } from "consola/basic";
 import { z } from "zod";
 import type { paths } from "./coolify-openapi.js";
 
+const consola = createConsola({
+  reporters: [
+    {
+      log({ type, level, args }) {
+        const label = `[${type}]`.padEnd(10);
+        const stream = level < 2 ? process.stderr : process.stdout;
+        stream.write(`${label}${format(...args)}\n`);
+      },
+    },
+  ],
+});
+
+const childPrefix = "  ↳ ";
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 
@@ -150,7 +164,7 @@ async function waitForDeploy(url: URL, ids: string[], { timeout, interval }: z.i
     const elapsed = Math.floor((performance.now() - started) / 1000);
     const last = total === 1 ? pending.values().next().value : undefined;
     const state = last ? `for ${last.name} · last reported ${last.status}` : `· ${total - pending.size}/${total} succeeded`;
-    consola.info(safeLog(`Still waiting ${state} · ${elapsed}s elapsed`));
+    consola.info(safeLog(`${childPrefix}Still waiting ${state} · ${elapsed}s elapsed`));
     heartbeat.refresh();
   }, 30_000).unref();
 
@@ -165,7 +179,7 @@ async function waitForDeploy(url: URL, ids: string[], { timeout, interval }: z.i
         const { status, application_name: name = previous?.name ?? id } = deployment;
         if (status === "finished" || status === "successful") {
           pending.delete(id);
-          consola.success(safeLog(`${name} · succeeded`));
+          consola.success(safeLog(`${total > 1 ? childPrefix : ""}${name} · succeeded`));
           heartbeat.refresh();
         } else if (status && ["failed", "cancelled", "cancelled-by-user", "skipped"].includes(status)) {
           throw new Error(`Deployment ${name} failed with status: ${status}`);
@@ -173,14 +187,14 @@ async function waitForDeploy(url: URL, ids: string[], { timeout, interval }: z.i
           const reported = status === "in_progress" ? "running" : (status ?? previous?.status ?? "unknown");
           if (previous?.status === reported && previous.name === name) continue;
           pending.set(id, { name, status: reported });
-          consola.info(safeLog(`  ${name} · ${reported}`));
+          consola.info(safeLog(`${childPrefix}${name} · ${reported}`));
           heartbeat.refresh();
         }
       }
       if (total > 1 && pending.size < remainingAtStart) {
         const succeeded = total - pending.size;
         const filled = Math.floor((12 * succeeded) / total);
-        consola.info(`  [${"█".repeat(filled)}${"░".repeat(12 - filled)}] ${succeeded}/${total} succeeded`);
+        consola.info(`${childPrefix}[${"█".repeat(filled)}${"░".repeat(12 - filled)}] ${succeeded}/${total} succeeded`);
         heartbeat.refresh();
       }
       if (!pending.size) break;
@@ -274,7 +288,7 @@ async function run() {
   const { details, message } = tagDeployResponse.safeParse(result).data ?? {};
   const entries = [...(deployments ?? []), ...(details ?? [])];
   for (const text of new Set([...(message ?? []), ...entries.map((entry) => entry.message)])) {
-    if (text) consola.info(safeLog(`  ${text}`));
+    if (text) consola.info(safeLog(`${childPrefix}${text}`));
   }
 
   if (wait) {

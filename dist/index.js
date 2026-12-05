@@ -1,5 +1,5 @@
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
-import { formatWithOptions } from "node:util";
+import { format, formatWithOptions } from "node:util";
 import { sep } from "node:path";
 // node_modules/.pnpm/consola@3.4.2/node_modules/consola/dist/core.mjs
 const LogLevels = {
@@ -457,7 +457,7 @@ function createConsola(options = {}) {
 		...options
 	});
 }
-const consola = createConsola();
+createConsola();
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
 function toZod() {
 	return (schema) => schema;
@@ -5275,6 +5275,11 @@ function superRefine(fn, params) {
 	return /* @__PURE__ */ _superRefine(fn, params);
 }
 // src/index.ts
+const consola = createConsola({ reporters: [{ log({ type, level, args }) {
+	const label = `[${type}]`.padEnd(10);
+	(level < 2 ? process.stderr : process.stdout).write(`${label}${format(...args)}\n`);
+} }] });
+const childPrefix = "  ↳ ";
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = {
 	Authorization: `Bearer ${token}`,
@@ -5364,7 +5369,7 @@ async function waitForDeploy(url, ids, { timeout, interval }) {
 		const elapsed = Math.floor((performance.now() - started) / 1e3);
 		const last = total === 1 ? pending.values().next().value : void 0;
 		const state = last ? `for ${last.name} · last reported ${last.status}` : `· ${total - pending.size}/${total} succeeded`;
-		consola.info(safeLog(`Still waiting ${state} · ${elapsed}s elapsed`));
+		consola.info(safeLog(`${childPrefix}Still waiting ${state} · ${elapsed}s elapsed`));
 		heartbeat.refresh();
 	}, 3e4).unref();
 	try {
@@ -5378,7 +5383,7 @@ async function waitForDeploy(url, ids, { timeout, interval }) {
 				const { status, application_name: name = previous?.name ?? id } = deployment;
 				if (status === "finished" || status === "successful") {
 					pending.delete(id);
-					consola.success(safeLog(`${name} · succeeded`));
+					consola.success(safeLog(`${total > 1 ? childPrefix : ""}${name} · succeeded`));
 					heartbeat.refresh();
 				} else if (status && [
 					"failed",
@@ -5393,14 +5398,14 @@ async function waitForDeploy(url, ids, { timeout, interval }) {
 						name,
 						status: reported
 					});
-					consola.info(safeLog(`  ${name} · ${reported}`));
+					consola.info(safeLog(`${childPrefix}${name} · ${reported}`));
 					heartbeat.refresh();
 				}
 			}
 			if (total > 1 && pending.size < remainingAtStart) {
 				const succeeded = total - pending.size;
 				const filled = Math.floor(12 * succeeded / total);
-				consola.info(`  [${"█".repeat(filled)}${"░".repeat(12 - filled)}] ${succeeded}/${total} succeeded`);
+				consola.info(`${childPrefix}[${"█".repeat(filled)}${"░".repeat(12 - filled)}] ${succeeded}/${total} succeeded`);
 				heartbeat.refresh();
 			}
 			if (!pending.size) break;
@@ -5469,7 +5474,7 @@ async function run() {
 	const { deployments } = deployResponse.safeParse(result).data ?? {};
 	const { details, message } = tagDeployResponse.safeParse(result).data ?? {};
 	const entries = [...deployments ?? [], ...details ?? []];
-	for (const text of /* @__PURE__ */ new Set([...message ?? [], ...entries.map((entry) => entry.message)])) if (text) consola.info(safeLog(`  ${text}`));
+	for (const text of /* @__PURE__ */ new Set([...message ?? [], ...entries.map((entry) => entry.message)])) if (text) consola.info(safeLog(`${childPrefix}${text}`));
 	if (wait) {
 		if (result === void 0) throw new Error("Coolify accepted the request but returned no trackable deployment UUIDs (invalid JSON response)");
 		await waitForDeploy(url, entries.flatMap(({ deployment_uuid }) => deployment_uuid === void 0 ? [] : [deployment_uuid]), wait);
