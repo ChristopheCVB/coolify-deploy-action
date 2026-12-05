@@ -5,6 +5,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { paths } from "../src/coolify-openapi.d.ts";
 
 type MockRequest = {
   method: string | undefined;
@@ -20,9 +21,34 @@ type MockResponse = {
   interruptBody?: boolean;
 };
 
-export type Respond = (request: MockRequest) => MockResponse | Promise<MockResponse>;
+type DeploymentRoute = {
+  [Path in keyof paths]: {
+    [Method in keyof paths[Path] & string]: paths[Path][Method] extends { responses: infer Responses }
+      ? { key: `${Uppercase<Method>} ${Path}`; responses: Responses }
+      : never;
+  }[keyof paths[Path] & string];
+}[keyof paths];
 
-export async function startCoolifyMock(directory: string, respond: Respond) {
+type Fixture<Responses> =
+  | {
+      [Status in keyof Responses]: Responses[Status] extends { content: { "application/json": infer Body } }
+        ? { status: Status; body: Body; bodyDelay?: number }
+        : never;
+    }[keyof Responses]
+  | { outsideContract: MockResponse };
+
+export type MockRoutes = {
+  [Route in DeploymentRoute as Route["key"]]: (request: MockRequest) => Fixture<Route["responses"]> | Promise<Fixture<Route["responses"]>>;
+};
+
+function findRoute({ method, url }: MockRequest): keyof MockRoutes | undefined {
+  if (!url.pathname.startsWith("/api/v1/")) return;
+  const path = url.pathname.slice("/api/v1".length).replace(/^\/deployments\/[^/]+$/, "/deployments/{uuid}");
+  const route = `${method} ${path}`;
+  if (route === "POST /deploy" || route === "GET /deployments/{uuid}") return route;
+}
+
+export async function startCoolifyMock(directory: string, routes: MockRoutes) {
   const ca = join(directory, "coolify.pem");
   const key = join(directory, "coolify-key.pem");
   execFileSync(
@@ -59,7 +85,9 @@ export async function startCoolifyMock(directory: string, respond: Respond) {
       body,
     };
     requests.push(received);
-    const { status, body: result, bodyDelay, interruptBody } = await respond(received);
+    const route = findRoute(received);
+    const fixture = route ? await routes[route](received) : { status: 400, body: { message: "Unexpected request to the Coolify mock" } };
+    const { status, body: result, bodyDelay, interruptBody }: MockResponse = "outsideContract" in fixture ? fixture.outsideContract : fixture;
     if (interruptBody) {
       response.writeHead(status, { "Content-Length": "1", Connection: "close" });
       response.end();
