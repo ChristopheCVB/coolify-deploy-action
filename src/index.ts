@@ -6,7 +6,7 @@ import type { paths } from "./coolify-openapi.js";
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 
-type CoolifyMethods = {
+export type CoolifyMethods = {
   "/deploy": "post";
   "/deployments/{uuid}": "get";
 };
@@ -73,8 +73,8 @@ type DeployFields = {
   [Key in keyof DocumentedDeployments]: Pick<NonNullable<DocumentedDeployments[Key]>[number], "deployment_uuid">[] | Extract<DocumentedDeployments[Key], null>;
 };
 
-// Dot segments change the lookup path, and ill-formed strings cannot be URI-encoded.
-const trackableUuid = z.string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "." && id !== "..");
+// Coolify treats "0" as missing, and dot segments and ill-formed strings break lookup URLs.
+const trackableUuid = z.string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "0" && id !== "." && id !== "..");
 const deploymentEntries = z.array(z.object({ deployment_uuid: trackableUuid.optional() }).catch({})).optional();
 const deployResponse = z.toZod<DeployFields>()(z.object({ deployments: deploymentEntries }));
 // Coolify v4.7.10 returns details for tag deployments, outside the OpenAPI contract.
@@ -189,23 +189,33 @@ async function run() {
   const forceRebuild = ["1", "true", "on", "yes"].includes(force?.trim().toLowerCase() ?? "");
 
   consola.info("Deploying to Coolify...");
-  const response = await fetchCoolify(url, {
-    method: "POST",
-    path: "/deploy",
-    parameters: {
-      query: {
-        force: forceRebuild,
-        uuid: uuid || undefined,
-        tag: tag || undefined,
-        pr: pr ? Number(pr) : undefined,
+  const controller = new AbortController();
+  const response = await fetchCoolify(
+    url,
+    {
+      method: "POST",
+      path: "/deploy",
+      parameters: {
+        query: {
+          force: forceRebuild,
+          uuid: uuid || undefined,
+          tag: tag || undefined,
+          pr: pr ? Number(pr) : undefined,
+        },
       },
     },
-  });
+    controller.signal,
+  );
   consola.info(`Response status: ${response.status}`);
-  const body = await response.text().catch((error: unknown) => {
-    if (response.status === 200 && wait) throw error;
-    return "[unavailable]";
-  });
+  // Give trigger-only diagnostics a short window after Coolify accepts the request.
+  const diagnosticTimer = response.status === 200 && !wait ? setTimeout(() => controller.abort(), 1_000) : undefined;
+  const body = await response
+    .text()
+    .catch((error: unknown) => {
+      if (response.status === 200 && wait) throw error;
+      return "[unavailable]";
+    })
+    .finally(() => clearTimeout(diagnosticTimer));
   consola.info(`Response body: ${safeLog(body)}`);
   if (response.status !== 200) {
     throw new Error(`Deployment request failed with HTTP status: ${response.status}`);

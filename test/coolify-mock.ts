@@ -6,6 +6,7 @@ import { createServer } from "node:https";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { paths } from "../src/coolify-openapi.d.ts";
+import type { CoolifyMethods } from "../src/index.ts";
 
 type MockRequest = {
   method: string | undefined;
@@ -22,17 +23,18 @@ type MockResponse = {
 };
 
 type DeploymentRoute = {
-  [Path in keyof paths]: {
-    [Method in keyof paths[Path] & string]: paths[Path][Method] extends { responses: infer Responses }
-      ? { key: `${Uppercase<Method>} ${Path}`; responses: Responses }
-      : never;
-  }[keyof paths[Path] & string];
-}[keyof paths];
+  [Path in keyof CoolifyMethods]: paths[Path][CoolifyMethods[Path]] extends { responses: infer Responses }
+    ? { key: `${Uppercase<CoolifyMethods[Path]>} ${Path}`; responses: Responses }
+    : never;
+}[keyof CoolifyMethods];
+
+// Require an explicit exception for tag details as long as Coolify's spec omits it.
+type FixtureBody<Body> = "details" extends keyof Body ? Body : Body & { details?: never };
 
 type Fixture<Responses> =
   | {
       [Status in keyof Responses]: Responses[Status] extends { content: { "application/json": infer Body } }
-        ? { status: Status; body: Body; bodyDelay?: number }
+        ? { status: Status; body: FixtureBody<Body>; bodyDelay?: number }
         : never;
     }[keyof Responses]
   | { outsideContract: MockResponse };

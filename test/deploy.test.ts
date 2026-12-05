@@ -159,6 +159,16 @@ test("accepts a trigger-only HTTP 200 response when the body is interrupted", as
   expect(mock.requests).toHaveLength(1);
 });
 
+test("accepts trigger-only HTTP 200 when its response body stalls", async () => {
+  routes["POST /deploy"] = () => ({ status: 200, body: {}, bodyDelay: 2_000 });
+
+  const result = await runAction({ uuid: "resource-1" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(mock.requests).toHaveLength(1);
+});
+
 test.each([
   { description: "no documented array", deployments: undefined },
   { description: "a malformed documented array", deployments: { message: "Invalid deployment list" } },
@@ -204,6 +214,7 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
           { deployment_uuid: "deployment-2" },
           { message: "Service restart requested" },
           { deployment_uuid: 7 },
+          { deployment_uuid: "0" },
           { deployment_uuid: "." },
           { deployment_uuid: ".." },
           { deployment_uuid: "\ud800" },

@@ -5310,7 +5310,7 @@ const waitOptions = object({
 	timeout: delayInMilliseconds("timeout", "300"),
 	interval: delayInMilliseconds("interval", "10")
 });
-const deploymentEntries = array(object({ deployment_uuid: string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "." && id !== "..").optional() }).catch({})).optional();
+const deploymentEntries = array(object({ deployment_uuid: string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "0" && id !== "." && id !== "..").optional() }).catch({})).optional();
 const deployResponse = toZod()(object({ deployments: deploymentEntries }));
 const tagDeployResponse = object({ details: deploymentEntries });
 const statusResponse = toZod()(object({
@@ -5402,6 +5402,7 @@ async function run() {
 		"yes"
 	].includes(force?.trim().toLowerCase() ?? "");
 	consola.info("Deploying to Coolify...");
+	const controller = new AbortController();
 	const response = await fetchCoolify(url, {
 		method: "POST",
 		path: "/deploy",
@@ -5411,12 +5412,13 @@ async function run() {
 			tag: tag || void 0,
 			pr: pr ? Number(pr) : void 0
 		} }
-	});
+	}, controller.signal);
 	consola.info(`Response status: ${response.status}`);
+	const diagnosticTimer = response.status === 200 && !wait ? setTimeout(() => controller.abort(), 1e3) : void 0;
 	const body = await response.text().catch((error) => {
 		if (response.status === 200 && wait) throw error;
 		return "[unavailable]";
-	});
+	}).finally(() => clearTimeout(diagnosticTimer));
 	consola.info(`Response body: ${safeLog(body)}`);
 	if (response.status !== 200) throw new Error(`Deployment request failed with HTTP status: ${response.status}`);
 	if (wait) {
