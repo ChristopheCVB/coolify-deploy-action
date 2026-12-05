@@ -159,13 +159,17 @@ test("accepts a trigger-only HTTP 200 response when the body is interrupted", as
   expect(mock.requests).toHaveLength(1);
 });
 
-test("waits for application deployments returned by a tag trigger", async () => {
+test.each([
+  { description: "no documented array", deployments: undefined },
+  { description: "a malformed documented array", deployments: { message: "Invalid deployment list" } },
+])("waits for application deployments returned by a tag trigger with $description", async ({ deployments }) => {
   routes["POST /deploy"] = () => ({
     // Coolify v4.7.10 returns details for tag deployments.
     outsideContract: {
       status: 200,
       body: {
         message: ["Tag deployment queued"],
+        deployments,
         details: [{ resource_uuid: "resource-1", deployment_uuid: "deployment-1" }],
       },
     },
@@ -186,9 +190,10 @@ test("waits for application deployments returned by a tag trigger", async () => 
 test("keeps polling only pending deployment UUIDs through unsuccessful lookups and unknown statuses", async () => {
   const secondDeployment = [
     { outsideContract: { status: 503, body: { message: "Try again" } } },
+    { outsideContract: { status: 200, body: { status: 7, application_name: "Second application" } } },
     { status: 200, body: { status: "unknown-to-this-action" } },
     { status: 200, body: { status: "queued" } },
-    { status: 200, body: { status: "finished" } },
+    { outsideContract: { status: 200, body: { status: "finished", application_name: 7 } } },
   ] satisfies Awaited<ReturnType<MockRoutes["GET /deployments/{uuid}"]>>[];
   routes["POST /deploy"] = () => ({
     outsideContract: {
@@ -199,8 +204,11 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
           { deployment_uuid: "deployment-2" },
           { message: "Service restart requested" },
           { deployment_uuid: 7 },
+          { deployment_uuid: "." },
+          { deployment_uuid: ".." },
+          { deployment_uuid: "\ud800" },
         ],
-        details: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
+        details: [null, { deployment_uuid: "  " }, { deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
       },
     },
   });
@@ -218,15 +226,17 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
   expect(result.logs).toContain("Deployment deployment-1 completed successfully");
   expect(result.logs).toContain("Deployment progress: 2 of 3 completed");
   expect(result.logs).toContain("HTTP 503");
+  expect(result.logs).toContain("Deployment Second application status: unknown");
   expect(result.logs).toContain("unknown-to-this-action");
   expect(result.logs).toContain("queued");
+  expect(result.logs).toContain("Deployment deployment-2 completed successfully");
   expect(result.logs).toContain("All 3 deployment(s) completed successfully");
   expect(mock.requests.map(({ url }) => url.pathname)).toEqual([
     "/api/v1/deploy",
     "/api/v1/deployments/deployment-1",
     "/api/v1/deployments/deployment-2",
     "/api/v1/deployments/deployment-3",
-    ...Array(3).fill("/api/v1/deployments/deployment-2"),
+    ...Array(4).fill("/api/v1/deployments/deployment-2"),
   ]);
 });
 

@@ -89,7 +89,7 @@ Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check t
 
 ## Deployment Status
 
-By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
+By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for each distinct, usable deployment UUID in Coolify's response, including tag deployment details. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅

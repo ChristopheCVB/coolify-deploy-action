@@ -459,6 +459,9 @@ function createConsola(options = {}) {
 }
 const consola = createConsola();
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
+function toZod() {
+	return (schema) => schema;
+}
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 	return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -5307,6 +5310,13 @@ const waitOptions = object({
 	timeout: delayInMilliseconds("timeout", "300"),
 	interval: delayInMilliseconds("interval", "10")
 });
+const deploymentEntries = array(object({ deployment_uuid: string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "." && id !== "..").optional() }).catch({})).optional();
+const deployResponse = toZod()(object({ deployments: deploymentEntries }));
+const tagDeployResponse = object({ details: deploymentEntries });
+const statusResponse = toZod()(object({
+	status: string().optional().catch(void 0),
+	application_name: string().refine((name) => !!name.trim()).optional().catch(void 0)
+}));
 async function lookupStatus(url, id, signal) {
 	try {
 		const response = await fetchCoolify(url, {
@@ -5314,7 +5324,10 @@ async function lookupStatus(url, id, signal) {
 			path: "/deployments/{uuid}",
 			parameters: { path: { uuid: id } }
 		}, signal);
-		if (response.status === 200) return await response.json();
+		if (response.status === 200) {
+			const result = await response.json();
+			return statusResponse.safeParse(result).data ?? {};
+		}
 		consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
 		await response.body?.cancel();
 	} catch {
@@ -5331,13 +5344,9 @@ async function waitForDeploy(url, body, { timeout, interval }) {
 		throw new Error("Coolify returned no trackable deployment UUIDs (invalid JSON response)");
 	}
 	const pending = /* @__PURE__ */ new Set();
-	for (const entries of [result?.deployments, result?.details]) {
-		if (!Array.isArray(entries)) continue;
-		for (const entry of entries) {
-			const id = entry?.deployment_uuid;
-			if (typeof id === "string" && id.trim()) pending.add(id);
-		}
-	}
+	const { deployments } = deployResponse.safeParse(result).data ?? {};
+	const { details } = tagDeployResponse.safeParse(result).data ?? {};
+	for (const { deployment_uuid } of [...deployments ?? [], ...details ?? []]) if (deployment_uuid !== void 0) pending.add(deployment_uuid);
 	if (!pending.size) throw new Error("Coolify returned no trackable deployment UUIDs");
 	const total = pending.size;
 	consola.info(`Waiting for ${total} deployment(s) to complete`);
@@ -5347,8 +5356,7 @@ async function waitForDeploy(url, body, { timeout, interval }) {
 			const deployment = await lookupStatus(url, id, signal);
 			if (signal.aborted || performance.now() >= deadline) break polling;
 			if (deployment === void 0) continue;
-			const status = typeof deployment?.status === "string" ? deployment.status : "unknown";
-			const name = typeof deployment?.application_name === "string" && deployment.application_name.trim() ? deployment.application_name : id;
+			const { status = "unknown", application_name: name = id } = deployment;
 			if (status === "finished" || status === "successful") {
 				pending.delete(id);
 				consola.info(safeLog(`Deployment ${name} completed successfully`));

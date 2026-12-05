@@ -67,12 +67,38 @@ const waitOptions = z.object({
   interval: delayInMilliseconds("interval", "10"),
 });
 
-type DeploymentStatus = { status?: unknown; application_name?: unknown } | null;
+type DeployResponse = paths["/deploy"]["post"]["responses"][200]["content"]["application/json"];
+type DocumentedDeployments = Pick<DeployResponse, "deployments">;
+type DeployFields = {
+  [Key in keyof DocumentedDeployments]: Pick<NonNullable<DocumentedDeployments[Key]>[number], "deployment_uuid">[] | Extract<DocumentedDeployments[Key], null>;
+};
+
+// Dot segments change the lookup path, and ill-formed strings cannot be URI-encoded.
+const trackableUuid = z.string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "." && id !== "..");
+const deploymentEntries = z.array(z.object({ deployment_uuid: trackableUuid.optional() }).catch({})).optional();
+const deployResponse = z.toZod<DeployFields>()(z.object({ deployments: deploymentEntries }));
+// Coolify v4.7.10 returns details for tag deployments, outside the OpenAPI contract.
+const tagDeployResponse = z.object({ details: deploymentEntries });
+
+type StatusResponse = paths["/deployments/{uuid}"]["get"]["responses"][200]["content"]["application/json"];
+const statusResponse = z.toZod<Pick<StatusResponse, "status" | "application_name">>()(
+  z.object({
+    status: z.string().optional().catch(undefined),
+    application_name: z
+      .string()
+      .refine((name) => !!name.trim())
+      .optional()
+      .catch(undefined),
+  }),
+);
 
 async function lookupStatus(url: URL, id: string, signal: AbortSignal) {
   try {
     const response = await fetchCoolify(url, { method: "GET", path: "/deployments/{uuid}", parameters: { path: { uuid: id } } }, signal);
-    if (response.status === 200) return (await response.json()) as DeploymentStatus;
+    if (response.status === 200) {
+      const result: unknown = await response.json();
+      return statusResponse.safeParse(result).data ?? {};
+    }
 
     consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
     await response.body?.cancel();
@@ -86,19 +112,17 @@ async function waitForDeploy(url: URL, body: string, { timeout, interval }: z.in
   const deadline = performance.now() + timeout;
   const signal = AbortSignal.timeout(timeout);
 
-  let result: { deployments?: unknown; details?: unknown } | null;
+  let result: unknown;
   try {
     result = JSON.parse(body);
   } catch {
     throw new Error("Coolify returned no trackable deployment UUIDs (invalid JSON response)");
   }
   const pending = new Set<string>();
-  for (const entries of [result?.deployments, result?.details]) {
-    if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      const id: unknown = entry?.deployment_uuid;
-      if (typeof id === "string" && id.trim()) pending.add(id);
-    }
+  const { deployments } = deployResponse.safeParse(result).data ?? {};
+  const { details } = tagDeployResponse.safeParse(result).data ?? {};
+  for (const { deployment_uuid } of [...(deployments ?? []), ...(details ?? [])]) {
+    if (deployment_uuid !== undefined) pending.add(deployment_uuid);
   }
   if (!pending.size) throw new Error("Coolify returned no trackable deployment UUIDs");
 
@@ -110,8 +134,7 @@ async function waitForDeploy(url: URL, body: string, { timeout, interval }: z.in
       const deployment = await lookupStatus(url, id, signal);
       if (signal.aborted || performance.now() >= deadline) break polling;
       if (deployment === undefined) continue;
-      const status = typeof deployment?.status === "string" ? deployment.status : "unknown";
-      const name = typeof deployment?.application_name === "string" && deployment.application_name.trim() ? deployment.application_name : id;
+      const { status = "unknown", application_name: name = id } = deployment;
       if (status === "finished" || status === "successful") {
         pending.delete(id);
         consola.info(safeLog(`Deployment ${name} completed successfully`));
