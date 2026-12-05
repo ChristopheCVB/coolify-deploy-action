@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "rolldown -c",
+    "generate:openapi": "node scripts/generate-openapi.mjs && oxfmt src/coolify-openapi.d.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "openapi-typescript": "7.13.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "rolldown": "^1.3.4",

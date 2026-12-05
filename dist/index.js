@@ -459,6 +459,9 @@ function createConsola(options = {}) {
 }
 const consola = createConsola();
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
+function toZod() {
+	return (schema) => schema;
+}
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 	return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -5277,6 +5280,17 @@ const headers = {
 	Authorization: `Bearer ${token}`,
 	Accept: "application/json"
 };
+function fetchCoolify(base, request, signal) {
+	const path = request.path === "/deployments/{uuid}" ? request.path.replace("{uuid}", encodeURIComponent(request.parameters.path.uuid)) : request.path;
+	const url = new URL(path.slice(1), base);
+	for (const [name, value] of Object.entries(request.parameters.query ?? {})) if (value !== void 0) url.searchParams.set(name, String(value));
+	return fetch(url, {
+		method: request.method,
+		headers,
+		redirect: "manual",
+		signal
+	});
+}
 const inputs = object({
 	token: string().min(1, "Provide a Coolify API token"),
 	domain: string().default("app.coolify.io"),
@@ -5296,14 +5310,24 @@ const waitOptions = object({
 	timeout: delayInMilliseconds("timeout", "300"),
 	interval: delayInMilliseconds("interval", "10")
 });
+const deploymentEntries = array(object({ deployment_uuid: string().refine((id) => !!id.trim() && id.isWellFormed() && id !== "0" && id !== "." && id !== "..").optional() }).catch({})).optional();
+const deployResponse = toZod()(object({ deployments: deploymentEntries }));
+const tagDeployResponse = object({ details: deploymentEntries });
+const statusResponse = toZod()(object({
+	status: string().optional().catch(void 0),
+	application_name: string().refine((name) => !!name.trim()).optional().catch(void 0)
+}));
 async function lookupStatus(url, id, signal) {
 	try {
-		const response = await fetch(new URL(`deployments/${encodeURIComponent(id)}`, url), {
-			headers,
-			redirect: "manual",
-			signal
-		});
-		if (response.status === 200) return await response.json();
+		const response = await fetchCoolify(url, {
+			method: "GET",
+			path: "/deployments/{uuid}",
+			parameters: { path: { uuid: id } }
+		}, signal);
+		if (response.status === 200) {
+			const result = await response.json();
+			return statusResponse.safeParse(result).data ?? {};
+		}
 		consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
 		await response.body?.cancel();
 	} catch {
@@ -5320,13 +5344,9 @@ async function waitForDeploy(url, body, { timeout, interval }) {
 		throw new Error("Coolify returned no trackable deployment UUIDs (invalid JSON response)");
 	}
 	const pending = /* @__PURE__ */ new Set();
-	for (const entries of [result?.deployments, result?.details]) {
-		if (!Array.isArray(entries)) continue;
-		for (const entry of entries) {
-			const id = entry?.deployment_uuid;
-			if (typeof id === "string" && id.trim()) pending.add(id);
-		}
-	}
+	const { deployments } = deployResponse.safeParse(result).data ?? {};
+	const { details } = tagDeployResponse.safeParse(result).data ?? {};
+	for (const { deployment_uuid } of [...deployments ?? [], ...details ?? []]) if (deployment_uuid !== void 0) pending.add(deployment_uuid);
 	if (!pending.size) throw new Error("Coolify returned no trackable deployment UUIDs");
 	const total = pending.size;
 	consola.info(`Waiting for ${total} deployment(s) to complete`);
@@ -5336,8 +5356,7 @@ async function waitForDeploy(url, body, { timeout, interval }) {
 			const deployment = await lookupStatus(url, id, signal);
 			if (signal.aborted || performance.now() >= deadline) break polling;
 			if (deployment === void 0) continue;
-			const status = typeof deployment?.status === "string" ? deployment.status : "unknown";
-			const name = typeof deployment?.application_name === "string" && deployment.application_name.trim() ? deployment.application_name : id;
+			const { status = "unknown", application_name: name = id } = deployment;
 			if (status === "finished" || status === "successful") {
 				pending.delete(id);
 				consola.info(safeLog(`Deployment ${name} completed successfully`));
@@ -5375,32 +5394,31 @@ async function run() {
 		timeout: process.env.INPUT_TIMEOUT,
 		interval: process.env.INPUT_INTERVAL
 	}) : void 0;
-	const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/deploy`);
+	const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/`);
 	const forceRebuild = [
 		"1",
 		"true",
 		"on",
 		"yes"
 	].includes(force?.trim().toLowerCase() ?? "");
-	url.searchParams.set("force", forceRebuild ? "1" : "0");
-	if (uuid) url.searchParams.set("uuid", uuid);
-	if (tag) url.searchParams.set("tag", tag);
-	if (pr) url.searchParams.set("pr", pr);
 	consola.info("Deploying to Coolify...");
-	const response = await fetch(url, {
+	const controller = new AbortController();
+	const response = await fetchCoolify(url, {
 		method: "POST",
-		headers: {
-			...headers,
-			"Content-Type": "application/json"
-		},
-		body: "{}",
-		redirect: "manual"
-	});
+		path: "/deploy",
+		parameters: { query: {
+			force: forceRebuild,
+			uuid: uuid || void 0,
+			tag: tag || void 0,
+			pr: pr ? Number(pr) : void 0
+		} }
+	}, controller.signal);
 	consola.info(`Response status: ${response.status}`);
+	const diagnosticTimer = response.status === 200 && !wait ? setTimeout(() => controller.abort(), 1e3) : void 0;
 	const body = await response.text().catch((error) => {
-		if (response.status === 200) throw error;
+		if (response.status === 200 && wait) throw error;
 		return "[unavailable]";
-	});
+	}).finally(() => clearTimeout(diagnosticTimer));
 	consola.info(`Response body: ${safeLog(body)}`);
 	if (response.status !== 200) throw new Error(`Deployment request failed with HTTP status: ${response.status}`);
 	if (wait) {

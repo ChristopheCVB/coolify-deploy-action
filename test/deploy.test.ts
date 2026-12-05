@@ -6,26 +6,27 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { startCoolifyMock, type Respond } from "./coolify-mock.ts";
+import { startCoolifyMock, type MockRoutes } from "./coolify-mock.ts";
 
 const token = 'test-coolify-token-with-"quote"';
 const directory = mkdtempSync(join(tmpdir(), "coolify-deploy-test-"));
-const queuedDeployment = {
-  status: 200,
-  body: {
-    deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }],
-  },
-};
+const defaultRoutes = {
+  "POST /deploy": () => ({
+    status: 200,
+    body: { deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }] },
+  }),
+  "GET /deployments/{uuid}": () => ({ status: 404, body: { message: "Unexpected deployment lookup" } }),
+} satisfies MockRoutes;
+const routes: MockRoutes = { ...defaultRoutes };
 let mock: Awaited<ReturnType<typeof startCoolifyMock>>;
-let respond: Respond;
 
 beforeAll(async () => {
-  mock = await startCoolifyMock(directory, (request) => respond(request));
+  mock = await startCoolifyMock(directory, routes);
 });
 
 beforeEach(() => {
   mock.requests.length = 0;
-  respond = () => queuedDeployment;
+  Object.assign(routes, defaultRoutes);
 });
 
 afterAll(async () => {
@@ -65,12 +66,13 @@ test("triggers a deployment for a list of UUIDs without looking up status", asyn
   const [request] = mock.requests;
   expect(request.method).toBe("POST");
   expect(request.url.pathname).toBe("/api/v1/deploy");
+  expect(request.headers.host).toBe(mock.domain);
   expect(Object.fromEntries(request.url.searchParams)).toEqual({
     uuid: "resource-1,resource-2",
-    force: "0",
+    force: "false",
   });
   expect(request.headers.authorization).toBe(`Bearer ${token}`);
-  expect(request.body).toBe("{}");
+  expect(request.body).toBe("");
 });
 
 test.each(["true", "1", "TrUe", "ON", "YeS"])("triggers a forced deployment for a list of tags with force=%s", async (force) => {
@@ -79,20 +81,24 @@ test.each(["true", "1", "TrUe", "ON", "YeS"])("triggers a forced deployment for 
   expect(result.code, result.logs).toBe(0);
   expect(mock.requests).toHaveLength(1);
   expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "1",
+    force: "true",
     tag: "release/1+stable,release/2&test",
   });
 });
 
-test.each(["1", "123", "2147483647"])("triggers pull request preview %s for an application UUID", async (pr) => {
+test.each([
+  ["1", "1"],
+  ["00123", "123"],
+  ["2147483647", "2147483647"],
+])("triggers pull request preview %s for an application UUID", async (pr, expectedPr) => {
   const result = await runAction({ uuid: "preview-resource", pr, force: "false" });
 
   expect(result.code, result.logs).toBe(0);
   expect(mock.requests).toHaveLength(1);
   expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "0",
+    force: "false",
     uuid: "preview-resource",
-    pr,
+    pr: expectedPr,
   });
 });
 
@@ -118,9 +124,8 @@ test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])("rejects pull requ
 });
 
 test("reports a rejected trigger without logging its token", async () => {
-  respond = () => ({
-    status: 401,
-    body: { error: "Token cannot deploy this resource", authorization: `Bearer ${token}` },
+  routes["POST /deploy"] = () => ({
+    outsideContract: { status: 401, body: { error: "Token cannot deploy this resource", authorization: `Bearer ${token}` } },
   });
 
   const result = await runAction({ uuid: "resource-1" });
@@ -134,7 +139,7 @@ test("reports a rejected trigger without logging its token", async () => {
 });
 
 test("reports the rejected trigger's HTTP status when the response body is interrupted", async () => {
-  respond = () => ({ status: 503, interruptBody: true });
+  routes["POST /deploy"] = () => ({ outsideContract: { status: 503, interruptBody: true } });
 
   const result = await runAction({ uuid: "resource-1" });
 
@@ -143,17 +148,43 @@ test("reports the rejected trigger's HTTP status when the response body is inter
   expect(mock.requests).toHaveLength(1);
 });
 
-test("waits for application deployments returned by a tag trigger", async () => {
-  respond = ({ method }) =>
-    method === "POST"
-      ? {
-          status: 200,
-          body: {
-            message: ["Tag deployment queued"],
-            details: [{ resource_uuid: "resource-1", deployment_uuid: "deployment-1" }],
-          },
-        }
-      : { status: 200, body: { status: "finished", application_name: "Tagged application" } };
+test("accepts a trigger-only HTTP 200 response when the body is interrupted", async () => {
+  routes["POST /deploy"] = () => ({ outsideContract: { status: 200, interruptBody: true } });
+
+  const result = await runAction({ uuid: "resource-1" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Response status: 200");
+  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(mock.requests).toHaveLength(1);
+});
+
+test("accepts trigger-only HTTP 200 when its response body stalls", async () => {
+  routes["POST /deploy"] = () => ({ status: 200, body: {}, bodyDelay: 2_000 });
+
+  const result = await runAction({ uuid: "resource-1" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(mock.requests).toHaveLength(1);
+});
+
+test.each([
+  { description: "no documented array", deployments: undefined },
+  { description: "a malformed documented array", deployments: { message: "Invalid deployment list" } },
+])("waits for application deployments returned by a tag trigger with $description", async ({ deployments }) => {
+  routes["POST /deploy"] = () => ({
+    // Coolify v4.7.10 returns details for tag deployments.
+    outsideContract: {
+      status: 200,
+      body: {
+        message: ["Tag deployment queued"],
+        deployments,
+        details: [{ resource_uuid: "resource-1", deployment_uuid: "deployment-1" }],
+      },
+    },
+  });
+  routes["GET /deployments/{uuid}"] = () => ({ status: 200, body: { status: "finished", application_name: "Tagged application" } });
 
   const result = await runAction({ tag: "release", waitForDeploy: "true" });
 
@@ -162,28 +193,38 @@ test("waits for application deployments returned by a tag trigger", async () => 
   expect(result.logs).toContain("Deployment Tagged application completed successfully");
   expect(result.logs).toContain("All 1 deployment(s) completed successfully");
   expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual(["POST /api/v1/deploy", "GET /api/v1/deployments/deployment-1"]);
+  expect(mock.requests[1].url.search).toBe("");
   expect(mock.requests[1].headers.authorization).toBe(`Bearer ${token}`);
 });
 
 test("keeps polling only pending deployment UUIDs through unsuccessful lookups and unknown statuses", async () => {
   const secondDeployment = [
-    { status: 503, body: { message: "Try again" } },
+    { outsideContract: { status: 503, body: { message: "Try again" } } },
+    { outsideContract: { status: 200, body: { status: 7, application_name: "Second application" } } },
     { status: 200, body: { status: "unknown-to-this-action" } },
     { status: 200, body: { status: "queued" } },
-    { status: 200, body: { status: "finished" } },
-  ];
-  respond = ({ method, url }) => {
-    if (method === "POST") {
-      return {
-        status: 200,
-        body: {
-          deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }, { message: "Service restart requested" }],
-          details: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
-        },
-      };
-    }
-    return url.pathname.endsWith("/deployment-2") ? (secondDeployment.shift() ?? { status: 400, body: {} }) : { status: 200, body: { status: "successful" } };
-  };
+    { outsideContract: { status: 200, body: { status: "finished", application_name: 7 } } },
+  ] satisfies Awaited<ReturnType<MockRoutes["GET /deployments/{uuid}"]>>[];
+  routes["POST /deploy"] = () => ({
+    outsideContract: {
+      status: 200,
+      body: {
+        deployments: [
+          { deployment_uuid: "deployment-1" },
+          { deployment_uuid: "deployment-2" },
+          { message: "Service restart requested" },
+          { deployment_uuid: 7 },
+          { deployment_uuid: "0" },
+          { deployment_uuid: "." },
+          { deployment_uuid: ".." },
+          { deployment_uuid: "\ud800" },
+        ],
+        details: [null, { deployment_uuid: "  " }, { deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-3" }],
+      },
+    },
+  });
+  routes["GET /deployments/{uuid}"] = ({ url }) =>
+    url.pathname.endsWith("/deployment-2") ? (secondDeployment.shift() ?? { status: 400, body: {} }) : { status: 200, body: { status: "successful" } };
 
   const result = await runAction({
     uuid: "resource-1,resource-2",
@@ -196,29 +237,27 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
   expect(result.logs).toContain("Deployment deployment-1 completed successfully");
   expect(result.logs).toContain("Deployment progress: 2 of 3 completed");
   expect(result.logs).toContain("HTTP 503");
+  expect(result.logs).toContain("Deployment Second application status: unknown");
   expect(result.logs).toContain("unknown-to-this-action");
   expect(result.logs).toContain("queued");
+  expect(result.logs).toContain("Deployment deployment-2 completed successfully");
   expect(result.logs).toContain("All 3 deployment(s) completed successfully");
   expect(mock.requests.map(({ url }) => url.pathname)).toEqual([
     "/api/v1/deploy",
     "/api/v1/deployments/deployment-1",
     "/api/v1/deployments/deployment-2",
     "/api/v1/deployments/deployment-3",
-    ...Array(3).fill("/api/v1/deployments/deployment-2"),
+    ...Array(4).fill("/api/v1/deployments/deployment-2"),
   ]);
 });
 
 test.each(["failed", "cancelled", "cancelled-by-user", "skipped"])("stops immediately when a deployment is %s", async (status) => {
   let firstLookup = true;
-  respond = ({ method }) => {
-    if (method === "POST") {
-      return {
-        status: 200,
-        body: {
-          deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }],
-        },
-      };
-    }
+  routes["POST /deploy"] = () => ({
+    status: 200,
+    body: { deployments: [{ deployment_uuid: "deployment-1" }, { deployment_uuid: "deployment-2" }] },
+  });
+  routes["GET /deployments/{uuid}"] = () => {
     if (!firstLookup) return { status: 200, body: { status: "finished" } };
     firstLookup = false;
     return { status: 200, body: { status, application_name: `App ${token}\n::warning::mock` } };
@@ -237,7 +276,7 @@ test.each(["failed", "cancelled", "cancelled-by-user", "skipped"])("stops immedi
 });
 
 test("fails waiting when Coolify only returns deployment messages", async () => {
-  respond = () => ({ status: 200, body: { message: ["Service restart requested"] } });
+  routes["POST /deploy"] = () => ({ outsideContract: { status: 200, body: { message: ["Service restart requested"] } } });
 
   const result = await runAction({ tag: "release", waitForDeploy: "true" });
 
@@ -249,11 +288,11 @@ test("fails waiting when Coolify only returns deployment messages", async () => 
 
 test("starts the wait after trigger acceptance and pauses a full interval after an unfinished round", async () => {
   const lookups: number[] = [];
-  respond = async ({ method }) => {
-    if (method === "POST") {
-      await sleep(900);
-      return queuedDeployment;
-    }
+  routes["POST /deploy"] = async () => {
+    await sleep(900);
+    return defaultRoutes["POST /deploy"]();
+  };
+  routes["GET /deployments/{uuid}"] = () => {
     lookups.push(performance.now());
     return lookups.length === 1 ? { status: 200, body: { status: "in_progress" }, bodyDelay: 150 } : { status: 200, body: { status: "finished" } };
   };
@@ -273,8 +312,7 @@ test("starts the wait after trigger acceptance and pauses a full interval after 
 
 test("fails at the deadline when a status lookup sends headers but stalls reading the body", async () => {
   let lookupStarted = 0;
-  respond = ({ method }) => {
-    if (method === "POST") return queuedDeployment;
+  routes["GET /deployments/{uuid}"] = () => {
     lookupStarted = performance.now();
     return { status: 200, body: { status: "finished" }, bodyDelay: 1_500 };
   };
@@ -289,7 +327,7 @@ test("fails at the deadline when a status lookup sends headers but stalls readin
 });
 
 test("times out without starting another round when the default interval does not fit", async () => {
-  respond = ({ method }) => (method === "POST" ? queuedDeployment : { status: 200, body: { status: "queued" } });
+  routes["GET /deployments/{uuid}"] = () => ({ status: 200, body: { status: "queued" } });
 
   const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
 

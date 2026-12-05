@@ -89,7 +89,7 @@ Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check t
 
 ## Deployment Status
 
-By default, the action finishes when Coolify accepts the trigger. When `waitForDeploy` is enabled, the action waits for every deployment UUID returned by Coolify. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
+By default, the action succeeds when Coolify returns HTTP 200. It allows up to one second for response diagnostics after acceptance. When `waitForDeploy` is enabled, the action waits for each distinct, usable deployment UUID in Coolify's response, including tag deployment details. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅
@@ -198,13 +198,8 @@ jobs:
 
 ## Requirements
 
-| Deployment mode | Minimum Coolify version |
-|-----------------|------------------------|
-| Trigger by UUID or tag | `v4.0.0-beta.298` ([deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35)) |
-| Trigger and wait by UUID or tag | `v4.0.0-beta.307` ([status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53), [tag response](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/app/Http/Controllers/Api/DeployController.php#L272-L278)) |
-| Pull request preview with or without waiting | `v4.0.0-beta.402` ([pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)) |
-
-- **Coolify API token** with access to the target resources. On current Coolify versions, the token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
+- **Coolify v4.7.10 or later** for all deployment modes. [Coolify v4.7.10](https://github.com/coollabsio/coolify/releases/tag/v4.7.10)
+- **Coolify API token** with access to the target resources. The token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
 - **GitHub Actions runner** with bundled Node 24 support. Self-hosted runners require version `v2.327.1` or later. [GitHub Actions runner v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1)
 - **Private TLS CA**. If your Coolify server uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the action step's `env` to the path of a PEM file containing the CA certificate on the runner. [Node 24 certificate configuration](https://nodejs.org/download/release/v24.4.0/docs/api/cli.html#node_extra_ca_certsfile)
 
@@ -225,3 +220,12 @@ mise exec -- pnpm test
 ```
 
 Run `pnpm lint:fix` or `pnpm format:fix` to apply fixes. Commit `dist/index.js` after rebuilding changes to the runtime code or its dependencies. The [bundling decision](docs/adr/0001-ship-a-self-contained-action-bundle.md) explains how the action is distributed.
+
+### Regenerate the Coolify API declarations
+
+1. Pick the latest stable version from the [Coolify releases](https://github.com/coollabsio/coolify/releases) and resolve its tag to a full commit SHA.
+2. Update the commit in `scripts/generate-openapi.mjs`, then run `mise exec -- pnpm generate:openapi`.
+3. Review the diff in `src/coolify-openapi.d.ts` alongside the deploy controller and status handling at that commit. Check behavior the spec may omit, including the `details` returned for tag deployments.
+4. Run lint, format, typecheck, build, and the tests using the commands above. Commit the regenerated declarations with the updated pin.
+
+The action and HTTPS mock use the checked-in declarations. Only regeneration downloads the spec.

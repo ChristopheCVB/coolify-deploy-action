@@ -1,3 +1,10 @@
 # Use mise for the pnpm pin so GitHub can read the single-document lockfile.
 pmOnFail: ignore
 minimumReleaseAge: 10080
+# Use TypeScript 5 for the generator's compiler API while the project uses TypeScript 7.
+overrides:
+  openapi-typescript@7.13.0>typescript:peer: "-"
+packageExtensions:
+  openapi-typescript@7.13.0:
+    dependencies:
+      typescript: 5.9.3
