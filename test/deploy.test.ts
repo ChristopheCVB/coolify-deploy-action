@@ -34,7 +34,10 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function runAction(inputs: Record<string, string>, { debug = false, nodeArgs = [] }: { debug?: boolean; nodeArgs?: string[] } = {}) {
+async function runAction(
+  inputs: Record<string, string>,
+  { debug = false, consolaLevel, nodeArgs = [] }: { debug?: boolean; consolaLevel?: string; nodeArgs?: string[] } = {},
+) {
   const entryPoint = new URL("../dist/index.js", import.meta.url);
   const inputEnv = { token, domain: mock.domain, ...inputs };
   const child = spawn(process.execPath, [...nodeArgs, fileURLToPath(entryPoint)], {
@@ -43,6 +46,7 @@ async function runAction(inputs: Record<string, string>, { debug = false, nodeAr
       ...process.env,
       NODE_EXTRA_CA_CERTS: mock.ca,
       RUNNER_DEBUG: debug ? "1" : undefined,
+      CONSOLA_LEVEL: consolaLevel,
       ...Object.fromEntries(Object.entries(inputEnv).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value])),
     },
   });
@@ -192,15 +196,21 @@ test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])("rejects pull requ
   expect(mock.requests).toHaveLength(0);
 });
 
-test.each([false, true])("reports a rejected trigger without logging its token (debug=%s)", async (debug) => {
+test.each([
+  { debug: false, consolaLevel: undefined },
+  { debug: true, consolaLevel: undefined },
+  { debug: false, consolaLevel: "4" },
+  { debug: true, consolaLevel: "0" },
+])("reports a rejected trigger without logging its token (debug=$debug, consolaLevel=$consolaLevel)", async ({ debug, consolaLevel }) => {
   routes["POST /deploy"] = () => ({
     outsideContract: { status: 401, body: { error: "Token cannot deploy this resource", authorization: `Bearer ${token}`, detail: "%0A" } },
   });
 
-  const result = await runAction({ uuid: "resource-1" }, { debug });
+  const result = await runAction({ uuid: "resource-1" }, { debug, consolaLevel });
 
   expect(result.code, result.logs).toBe(1);
-  expect(result.logs).toContain("[start]   Requesting deployment from Coolify");
+  if (consolaLevel === "0") expect(result.logs).not.toContain("[start]");
+  else expect(result.logs).toContain("[start]   Requesting deployment from Coolify");
   expect(result.logs).toContain("[error]   Error: Deployment request failed with HTTP status: 401 · Token cannot deploy this resource");
   if (debug) {
     expect(result.logs).toContain("::debug::Response status: 401");
@@ -208,6 +218,7 @@ test.each([false, true])("reports a rejected trigger without logging its token (
     expect(result.logs).toContain('"detail":"%250A"');
   } else {
     expect(result.logs).not.toContain("::debug::");
+    expect(result.logs).not.toContain("[debug]");
   }
   expect(result.logs).not.toContain(token);
   expect(result.logs).not.toContain(JSON.stringify(token).slice(1, -1));

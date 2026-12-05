@@ -5275,10 +5275,22 @@ function superRefine(fn, params) {
 	return /* @__PURE__ */ _superRefine(fn, params);
 }
 // src/index.ts
-const consola = createConsola({ reporters: [{ log({ type, level, args }) {
-	const label = `[${type}]`.padEnd(10);
-	(level < 2 ? process.stderr : process.stdout).write(`${label}${format(...args)}\n`);
-} }] });
+const runnerDebug = process.env.RUNNER_DEBUG === "1";
+const consola = createConsola({
+	types: {
+		...LogTypes,
+		debug: { level: runnerDebug ? LogLevels.silent : LogLevels.debug }
+	},
+	reporters: [{ log({ type, level, args }) {
+		const message = format(...args);
+		if (type === "debug") {
+			if (runnerDebug) process.stdout.write(`::debug::${safeLog(message).replaceAll("%", "%25")}\n`);
+			return;
+		}
+		const label = `[${type}]`.padEnd(10);
+		(level < 2 ? process.stderr : process.stdout).write(`${label}${message}\n`);
+	} }]
+});
 const childPrefix = "  ↳ ";
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = {
@@ -5307,9 +5319,6 @@ const inputs = object({
 }).refine(({ uuid, tag }) => !(uuid && tag), "Cannot use both uuid and tag").refine(({ tag, pr }) => !(tag && pr), "Cannot use both tag and pr").refine(({ uuid, tag, pr }) => !pr || !!uuid || !!tag, "Pull request deployments require uuid").refine(({ uuid, tag, pr }) => !!uuid || !!tag || !!pr, "Provide either uuid or tag").refine(({ pr }) => !pr || !/[^0-9]/.test(pr) && Number(pr) >= 1 && Number(pr) <= 0x7fffffff, "pr must be a decimal integer from 1 to 2147483647");
 function safeLog(message) {
 	return (token ? message.replaceAll(token, "[redacted]").replaceAll(JSON.stringify(token).slice(1, -1), "[redacted]") : message).replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("##[", "#\\#[");
-}
-function debugLog(message) {
-	if (process.env.RUNNER_DEBUG === "1") console.log(`::debug::${safeLog(message).replaceAll("%", "%25")}`);
 }
 function delayInMilliseconds(input, defaultSeconds) {
 	return string().default(defaultSeconds).transform(Number).refine((seconds) => seconds >= 0 && Math.ceil(seconds * 1e3) <= 0x7fffffff, `${input} must be a non-negative number of seconds within Node's timer limit`).transform((seconds) => Math.ceil(seconds * 1e3));
@@ -5348,10 +5357,10 @@ async function lookupStatus(url, id, signal) {
 			const result = await response.json();
 			return statusResponse.safeParse(result).data ?? {};
 		}
-		debugLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`);
+		consola.debug(`Failed to get status for deployment ${id} (HTTP ${response.status})`);
 		await response.body?.cancel();
 	} catch {
-		if (!signal.aborted) debugLog(`Failed to read status for deployment ${id}`);
+		if (!signal.aborted) consola.debug(`Failed to read status for deployment ${id}`);
 	}
 }
 async function waitForDeploy(url, ids, { timeout, interval }) {
@@ -5455,13 +5464,13 @@ async function run() {
 			pr: pr ? Number(pr) : void 0
 		} }
 	}, controller.signal);
-	debugLog(`Response status: ${response.status}`);
+	consola.debug(`Response status: ${response.status}`);
 	const diagnosticTimer = response.status === 200 && !wait ? setTimeout(() => controller.abort(), 1e3) : void 0;
 	const body = await response.text().catch((error) => {
 		if (response.status === 200 && wait) throw error;
 		return "[unavailable]";
 	}).finally(() => clearTimeout(diagnosticTimer));
-	debugLog(`Response body: ${body}`);
+	consola.debug(`Response body: ${body}`);
 	let result;
 	try {
 		result = JSON.parse(body);

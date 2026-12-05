@@ -1,16 +1,24 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { format } from "node:util";
-import { createConsola } from "consola/basic";
+import { createConsola, LogLevels, LogTypes } from "consola/basic";
 import { z } from "zod";
 import type { paths } from "./coolify-openapi.js";
 
+const runnerDebug = process.env.RUNNER_DEBUG === "1";
 const consola = createConsola({
+  // GitHub Actions controls debug output independently of CONSOLA_LEVEL.
+  types: { ...LogTypes, debug: { level: runnerDebug ? LogLevels.silent : LogLevels.debug } },
   reporters: [
     {
       log({ type, level, args }) {
+        const message = format(...args);
+        if (type === "debug") {
+          if (runnerDebug) process.stdout.write(`::debug::${safeLog(message).replaceAll("%", "%25")}\n`);
+          return;
+        }
         const label = `[${type}]`.padEnd(10);
         const stream = level < 2 ? process.stderr : process.stdout;
-        stream.write(`${label}${format(...args)}\n`);
+        stream.write(`${label}${message}\n`);
       },
     },
   ],
@@ -62,12 +70,6 @@ function safeLog(message: string) {
   const redacted = token ? message.replaceAll(token, "[redacted]").replaceAll(JSON.stringify(token).slice(1, -1), "[redacted]") : message;
   // Keep the API response from introducing GitHub Actions workflow commands.
   return redacted.replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("##[", "#\\#[");
-}
-
-function debugLog(message: string) {
-  if (process.env.RUNNER_DEBUG === "1") {
-    console.log(`::debug::${safeLog(message).replaceAll("%", "%25")}`);
-  }
 }
 
 function delayInMilliseconds(input: "timeout" | "interval", defaultSeconds: string) {
@@ -139,10 +141,10 @@ async function lookupStatus(url: URL, id: string, signal: AbortSignal) {
       return statusResponse.safeParse(result).data ?? {};
     }
 
-    debugLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`);
+    consola.debug(`Failed to get status for deployment ${id} (HTTP ${response.status})`);
     await response.body?.cancel();
   } catch {
-    if (!signal.aborted) debugLog(`Failed to read status for deployment ${id}`);
+    if (!signal.aborted) consola.debug(`Failed to read status for deployment ${id}`);
   }
   return undefined;
 }
@@ -261,7 +263,7 @@ async function run() {
     },
     controller.signal,
   );
-  debugLog(`Response status: ${response.status}`);
+  consola.debug(`Response status: ${response.status}`);
   // Give trigger-only diagnostics a short window after Coolify accepts the request.
   const diagnosticTimer = response.status === 200 && !wait ? setTimeout(() => controller.abort(), 1_000) : undefined;
   const body = await response
@@ -271,7 +273,7 @@ async function run() {
       return "[unavailable]";
     })
     .finally(() => clearTimeout(diagnosticTimer));
-  debugLog(`Response body: ${body}`);
+  consola.debug(`Response body: ${body}`);
   let result: unknown;
   try {
     result = JSON.parse(body);
