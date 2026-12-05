@@ -13,7 +13,7 @@ const directory = mkdtempSync(join(tmpdir(), "coolify-deploy-test-"));
 const defaultRoutes = {
   "POST /deploy": () => ({
     status: 200,
-    body: { deployments: [{ message: "Deployment request queued", deployment_uuid: "deployment-1" }] },
+    body: { deployments: [{ message: "Application storefront deployment queued", deployment_uuid: "deployment-1" }] },
   }),
   "GET /deployments/{uuid}": () => ({ status: 404, body: { message: "Unexpected deployment lookup" } }),
 } satisfies MockRoutes;
@@ -34,7 +34,7 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function runAction(inputs: Record<string, string>) {
+async function runAction(inputs: Record<string, string>, debug = false) {
   const entryPoint = new URL("../dist/index.js", import.meta.url);
   const inputEnv = { token, domain: mock.domain, ...inputs };
   const child = spawn(process.execPath, [fileURLToPath(entryPoint)], {
@@ -42,6 +42,7 @@ async function runAction(inputs: Record<string, string>) {
     env: {
       ...process.env,
       NODE_EXTRA_CA_CERTS: mock.ca,
+      RUNNER_DEBUG: debug ? "1" : undefined,
       ...Object.fromEntries(Object.entries(inputEnv).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value])),
     },
   });
@@ -60,7 +61,10 @@ test("triggers a deployment for a list of UUIDs without looking up status", asyn
   const result = await runAction({ uuid: "resource-1,resource-2" });
 
   expect(result.code, result.logs).toBe(0);
-  expect(result.logs).toContain("Deployment request queued");
+  expect(result.logs).toContain("[start] Requesting deployment from Coolify");
+  expect(result.logs).toContain("Application storefront deployment queued");
+  expect(result.logs).toContain("[success] Coolify accepted the deployment request");
+  expect(result.logs).not.toContain("Response body:");
   expect(result.logs).not.toContain(token);
   expect(mock.requests).toHaveLength(1);
   const [request] = mock.requests;
@@ -123,16 +127,18 @@ test.each(["invalid", "1.5", "1e2", "0", "-1", "2147483648"])("rejects pull requ
   expect(mock.requests).toHaveLength(0);
 });
 
-test("reports a rejected trigger without logging its token", async () => {
+test.each([false, true])("reports a rejected trigger without logging its token (debug=%s)", async (debug) => {
   routes["POST /deploy"] = () => ({
-    outsideContract: { status: 401, body: { error: "Token cannot deploy this resource", authorization: `Bearer ${token}` } },
+    outsideContract: { status: 401, body: { error: "Token cannot deploy this resource", authorization: `Bearer ${token}`, detail: "%0A" } },
   });
 
-  const result = await runAction({ uuid: "resource-1" });
+  const result = await runAction({ uuid: "resource-1" }, debug);
 
   expect(result.code, result.logs).toBe(1);
   expect(result.logs).toContain("HTTP status: 401");
   expect(result.logs).toContain("Token cannot deploy this resource");
+  if (debug) expect(result.logs).toContain('"detail":"%250A"');
+  else expect(result.logs).not.toContain("Response body:");
   expect(result.logs).not.toContain(token);
   expect(result.logs).not.toContain(JSON.stringify(token).slice(1, -1));
   expect(mock.requests).toHaveLength(1);
@@ -151,21 +157,21 @@ test("reports the rejected trigger's HTTP status when the response body is inter
 test("accepts a trigger-only HTTP 200 response when the body is interrupted", async () => {
   routes["POST /deploy"] = () => ({ outsideContract: { status: 200, interruptBody: true } });
 
-  const result = await runAction({ uuid: "resource-1" });
+  const result = await runAction({ uuid: "resource-1" }, true);
 
   expect(result.code, result.logs).toBe(0);
-  expect(result.logs).toContain("Response status: 200");
-  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(result.logs).toContain("::debug::Response status: 200");
+  expect(result.logs).toContain("::debug::Response body: [unavailable]");
   expect(mock.requests).toHaveLength(1);
 });
 
 test("accepts trigger-only HTTP 200 when its response body stalls", async () => {
   routes["POST /deploy"] = () => ({ status: 200, body: {}, bodyDelay: 2_000 });
 
-  const result = await runAction({ uuid: "resource-1" });
+  const result = await runAction({ uuid: "resource-1" }, true);
 
   expect(result.code, result.logs).toBe(0);
-  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(result.logs).toContain("::debug::Response body: [unavailable]");
   expect(mock.requests).toHaveLength(1);
 });
 
@@ -190,8 +196,8 @@ test.each([
 
   expect(result.code, result.logs).toBe(0);
   expect(result.logs).toContain("Tag deployment queued");
-  expect(result.logs).toContain("Deployment Tagged application completed successfully");
-  expect(result.logs).toContain("All 1 deployment(s) completed successfully");
+  expect(result.logs).toContain("Coolify accepted the request · tracking 1 deployment");
+  expect(result.logs).toContain("[success] Tagged application · succeeded");
   expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual(["POST /api/v1/deploy", "GET /api/v1/deployments/deployment-1"]);
   expect(mock.requests[1].url.search).toBe("");
   expect(mock.requests[1].headers.authorization).toBe(`Bearer ${token}`);
@@ -202,6 +208,7 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
     { outsideContract: { status: 503, body: { message: "Try again" } } },
     { outsideContract: { status: 200, body: { status: 7, application_name: "Second application" } } },
     { status: 200, body: { status: "unknown-to-this-action" } },
+    { status: 200, body: { status: "queued", application_name: "Second application" } },
     { status: 200, body: { status: "queued" } },
     { outsideContract: { status: 200, body: { status: "finished", application_name: 7 } } },
   ] satisfies Awaited<ReturnType<MockRoutes["GET /deployments/{uuid}"]>>[];
@@ -226,28 +233,24 @@ test("keeps polling only pending deployment UUIDs through unsuccessful lookups a
   routes["GET /deployments/{uuid}"] = ({ url }) =>
     url.pathname.endsWith("/deployment-2") ? (secondDeployment.shift() ?? { status: 400, body: {} }) : { status: 200, body: { status: "successful" } };
 
-  const result = await runAction({
-    uuid: "resource-1,resource-2",
-    waitForDeploy: "true",
-    interval: "0.01",
-    timeout: "2",
-  });
+  const result = await runAction({ uuid: "resource-1,resource-2", waitForDeploy: "true", interval: "0.01", timeout: "2" }, true);
 
   expect(result.code, result.logs).toBe(0);
-  expect(result.logs).toContain("Deployment deployment-1 completed successfully");
-  expect(result.logs).toContain("Deployment progress: 2 of 3 completed");
-  expect(result.logs).toContain("HTTP 503");
-  expect(result.logs).toContain("Deployment Second application status: unknown");
+  expect(result.logs).toContain("[success] deployment-1 · succeeded");
+  expect(result.logs).toContain("[████████░░░░] 2/3 succeeded");
+  expect(result.logs).toContain("::debug::Failed to get status for deployment deployment-2 (HTTP 503)");
+  expect(result.logs).toContain("Second application · unknown");
   expect(result.logs).toContain("unknown-to-this-action");
-  expect(result.logs).toContain("queued");
-  expect(result.logs).toContain("Deployment deployment-2 completed successfully");
-  expect(result.logs).toContain("All 3 deployment(s) completed successfully");
+  expect(result.logs.match(/Second application · queued/g)).toHaveLength(1);
+  expect(result.logs).toContain("[success] Second application · succeeded");
+  expect(result.logs).toContain("[████████████] 3/3 succeeded");
+  expect(result.logs).toContain("All 3 deployments succeeded");
   expect(mock.requests.map(({ url }) => url.pathname)).toEqual([
     "/api/v1/deploy",
     "/api/v1/deployments/deployment-1",
     "/api/v1/deployments/deployment-2",
     "/api/v1/deployments/deployment-3",
-    ...Array(4).fill("/api/v1/deployments/deployment-2"),
+    ...Array(5).fill("/api/v1/deployments/deployment-2"),
   ]);
 });
 
@@ -332,7 +335,7 @@ test("times out without starting another round when the default interval does no
   const result = await runAction({ uuid: "resource-1", waitForDeploy: "true", timeout: "0.5" });
 
   expect(result.code, result.logs).toBe(1);
-  expect(result.logs).toContain("Deployment timeout reached after 0.5s (0 of 1 completed)");
+  expect(result.logs).toContain("Deployment timeout reached after 0.5s (0/1 succeeded)");
   expect(mock.requests).toHaveLength(2);
 });
 
