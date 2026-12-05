@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/compare/v5.0.0...v6.0.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* type Coolify deployment requests and responses with OpenAPI ([#43](https://github.com/ChristopheCVB/coolify-deploy-action/issues/43))
+
+### Features
+
+* improve deployment progress logs ([#45](https://github.com/ChristopheCVB/coolify-deploy-action/issues/45)) ([6ed6e3e](https://github.com/ChristopheCVB/coolify-deploy-action/commit/6ed6e3e04ba3ab2ae18ed6df54041e90988d7568))
+* type Coolify deployment requests and responses with OpenAPI ([#43](https://github.com/ChristopheCVB/coolify-deploy-action/issues/43)) ([5d7ee3d](https://github.com/ChristopheCVB/coolify-deploy-action/commit/5d7ee3ddcb6572a4b2e6470821ec66a3a365f0cb))
+
 ## [5.0.0](https://github.com/ChristopheCVB/coolify-deploy-action/compare/v4.0.0...v5.0.0) (2026-12-04)
 
 
