@@ -198,13 +198,8 @@ jobs:
 
 ## Requirements
 
-| Deployment mode | Minimum Coolify version |
-|-----------------|------------------------|
-| Trigger by UUID or tag | `v4.0.0-beta.298` ([deploy route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.298/routes/api.php#L35)) |
-| Trigger and wait by UUID or tag | `v4.0.0-beta.307` ([status route](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/routes/api.php#L51-L53), [tag response](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.307/app/Http/Controllers/Api/DeployController.php#L272-L278)) |
-| Pull request preview with or without waiting | `v4.0.0-beta.402` ([pull request support](https://github.com/coollabsio/coolify/blob/v4.0.0-beta.402/app/Http/Controllers/Api/DeployController.php#L186-L211)) |
-
-- **Coolify API token** with access to the target resources. On current Coolify versions, the token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
+- **Coolify v4.7.10 or later** for all deployment modes. [Coolify v4.7.10](https://github.com/coollabsio/coolify/releases/tag/v4.7.10)
+- **Coolify API token** with access to the target resources. The token needs `deploy` permission to trigger deployments and `read` permission when `waitForDeploy` is enabled. [Coolify API permissions](https://github.com/coollabsio/coolify/blob/v4.7.10/routes/api.php#L161-L165)
 - **GitHub Actions runner** with bundled Node 24 support. Self-hosted runners require version `v2.327.1` or later. [GitHub Actions runner v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1)
 - **Private TLS CA**. If your Coolify server uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the action step's `env` to the path of a PEM file containing the CA certificate on the runner. [Node 24 certificate configuration](https://nodejs.org/download/release/v24.4.0/docs/api/cli.html#node_extra_ca_certsfile)
 

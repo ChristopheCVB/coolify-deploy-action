@@ -1,9 +1,32 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { consola } from "consola/basic";
 import { z } from "zod";
+import type { paths } from "./coolify-openapi.js";
 
 const token = process.env.INPUT_TOKEN ?? "";
 const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+type CoolifyMethods = {
+  "/deploy": "post";
+  "/deployments/{uuid}": "get";
+};
+
+type CoolifyRequest = {
+  [Path in keyof CoolifyMethods]: {
+    method: Uppercase<CoolifyMethods[Path]>;
+    path: Path;
+    parameters: paths[Path][CoolifyMethods[Path]] extends { parameters: infer Parameters } ? Parameters : never;
+  };
+}[keyof CoolifyMethods];
+
+function fetchCoolify(base: URL, request: CoolifyRequest, signal?: AbortSignal) {
+  const path = request.path === "/deployments/{uuid}" ? request.path.replace("{uuid}", encodeURIComponent(request.parameters.path.uuid)) : request.path;
+  const url = new URL(path.slice(1), base);
+  for (const [name, value] of Object.entries(request.parameters.query ?? {})) {
+    if (value !== undefined) url.searchParams.set(name, String(value));
+  }
+  return fetch(url, { method: request.method, headers, redirect: "manual", signal });
+}
 
 const inputs = z
   .object({
@@ -48,11 +71,7 @@ type DeploymentStatus = { status?: unknown; application_name?: unknown } | null;
 
 async function lookupStatus(url: URL, id: string, signal: AbortSignal) {
   try {
-    const response = await fetch(new URL(`deployments/${encodeURIComponent(id)}`, url), {
-      headers,
-      redirect: "manual",
-      signal,
-    });
+    const response = await fetchCoolify(url, { method: "GET", path: "/deployments/{uuid}", parameters: { path: { uuid: id } } }, signal);
     if (response.status === 200) return (await response.json()) as DeploymentStatus;
 
     consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
@@ -143,24 +162,25 @@ async function run() {
         })
       : undefined;
 
-  const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/deploy`);
-  // Older Coolify versions treat the nonempty string "false" as true.
+  const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/`);
   const forceRebuild = ["1", "true", "on", "yes"].includes(force?.trim().toLowerCase() ?? "");
-  url.searchParams.set("force", forceRebuild ? "1" : "0");
-  if (uuid) url.searchParams.set("uuid", uuid);
-  if (tag) url.searchParams.set("tag", tag);
-  if (pr) url.searchParams.set("pr", pr);
 
   consola.info("Deploying to Coolify...");
-  const response = await fetch(url, {
+  const response = await fetchCoolify(url, {
     method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: "{}",
-    redirect: "manual",
+    path: "/deploy",
+    parameters: {
+      query: {
+        force: forceRebuild,
+        uuid: uuid || undefined,
+        tag: tag || undefined,
+        pr: pr ? Number(pr) : undefined,
+      },
+    },
   });
   consola.info(`Response status: ${response.status}`);
   const body = await response.text().catch((error: unknown) => {
-    if (response.status === 200) throw error;
+    if (response.status === 200 && wait) throw error;
     return "[unavailable]";
   });
   consola.info(`Response body: ${safeLog(body)}`);

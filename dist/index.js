@@ -5277,6 +5277,17 @@ const headers = {
 	Authorization: `Bearer ${token}`,
 	Accept: "application/json"
 };
+function fetchCoolify(base, request, signal) {
+	const path = request.path === "/deployments/{uuid}" ? request.path.replace("{uuid}", encodeURIComponent(request.parameters.path.uuid)) : request.path;
+	const url = new URL(path.slice(1), base);
+	for (const [name, value] of Object.entries(request.parameters.query ?? {})) if (value !== void 0) url.searchParams.set(name, String(value));
+	return fetch(url, {
+		method: request.method,
+		headers,
+		redirect: "manual",
+		signal
+	});
+}
 const inputs = object({
 	token: string().min(1, "Provide a Coolify API token"),
 	domain: string().default("app.coolify.io"),
@@ -5298,11 +5309,11 @@ const waitOptions = object({
 });
 async function lookupStatus(url, id, signal) {
 	try {
-		const response = await fetch(new URL(`deployments/${encodeURIComponent(id)}`, url), {
-			headers,
-			redirect: "manual",
-			signal
-		});
+		const response = await fetchCoolify(url, {
+			method: "GET",
+			path: "/deployments/{uuid}",
+			parameters: { path: { uuid: id } }
+		}, signal);
 		if (response.status === 200) return await response.json();
 		consola.info(safeLog(`Failed to get status for deployment ${id} (HTTP ${response.status})`));
 		await response.body?.cancel();
@@ -5375,30 +5386,27 @@ async function run() {
 		timeout: process.env.INPUT_TIMEOUT,
 		interval: process.env.INPUT_INTERVAL
 	}) : void 0;
-	const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/deploy`);
+	const url = new URL(`https://${domain.replace(/\/+$/, "")}/api/v1/`);
 	const forceRebuild = [
 		"1",
 		"true",
 		"on",
 		"yes"
 	].includes(force?.trim().toLowerCase() ?? "");
-	url.searchParams.set("force", forceRebuild ? "1" : "0");
-	if (uuid) url.searchParams.set("uuid", uuid);
-	if (tag) url.searchParams.set("tag", tag);
-	if (pr) url.searchParams.set("pr", pr);
 	consola.info("Deploying to Coolify...");
-	const response = await fetch(url, {
+	const response = await fetchCoolify(url, {
 		method: "POST",
-		headers: {
-			...headers,
-			"Content-Type": "application/json"
-		},
-		body: "{}",
-		redirect: "manual"
+		path: "/deploy",
+		parameters: { query: {
+			force: forceRebuild,
+			uuid: uuid || void 0,
+			tag: tag || void 0,
+			pr: pr ? Number(pr) : void 0
+		} }
 	});
 	consola.info(`Response status: ${response.status}`);
 	const body = await response.text().catch((error) => {
-		if (response.status === 200) throw error;
+		if (response.status === 200 && wait) throw error;
 		return "[unavailable]";
 	});
 	consola.info(`Response body: ${safeLog(body)}`);

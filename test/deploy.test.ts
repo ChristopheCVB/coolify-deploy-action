@@ -65,12 +65,13 @@ test("triggers a deployment for a list of UUIDs without looking up status", asyn
   const [request] = mock.requests;
   expect(request.method).toBe("POST");
   expect(request.url.pathname).toBe("/api/v1/deploy");
+  expect(request.headers.host).toBe(mock.domain);
   expect(Object.fromEntries(request.url.searchParams)).toEqual({
     uuid: "resource-1,resource-2",
-    force: "0",
+    force: "false",
   });
   expect(request.headers.authorization).toBe(`Bearer ${token}`);
-  expect(request.body).toBe("{}");
+  expect(request.body).toBe("");
 });
 
 test.each(["true", "1", "TrUe", "ON", "YeS"])("triggers a forced deployment for a list of tags with force=%s", async (force) => {
@@ -79,20 +80,24 @@ test.each(["true", "1", "TrUe", "ON", "YeS"])("triggers a forced deployment for 
   expect(result.code, result.logs).toBe(0);
   expect(mock.requests).toHaveLength(1);
   expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "1",
+    force: "true",
     tag: "release/1+stable,release/2&test",
   });
 });
 
-test.each(["1", "123", "2147483647"])("triggers pull request preview %s for an application UUID", async (pr) => {
+test.each([
+  ["1", "1"],
+  ["00123", "123"],
+  ["2147483647", "2147483647"],
+])("triggers pull request preview %s for an application UUID", async (pr, expectedPr) => {
   const result = await runAction({ uuid: "preview-resource", pr, force: "false" });
 
   expect(result.code, result.logs).toBe(0);
   expect(mock.requests).toHaveLength(1);
   expect(Object.fromEntries(mock.requests[0].url.searchParams)).toEqual({
-    force: "0",
+    force: "false",
     uuid: "preview-resource",
-    pr,
+    pr: expectedPr,
   });
 });
 
@@ -143,6 +148,17 @@ test("reports the rejected trigger's HTTP status when the response body is inter
   expect(mock.requests).toHaveLength(1);
 });
 
+test("accepts a trigger-only HTTP 200 response when the body is interrupted", async () => {
+  respond = () => ({ status: 200, interruptBody: true });
+
+  const result = await runAction({ uuid: "resource-1" });
+
+  expect(result.code, result.logs).toBe(0);
+  expect(result.logs).toContain("Response status: 200");
+  expect(result.logs).toContain("Response body: [unavailable]");
+  expect(mock.requests).toHaveLength(1);
+});
+
 test("waits for application deployments returned by a tag trigger", async () => {
   respond = ({ method }) =>
     method === "POST"
@@ -162,6 +178,7 @@ test("waits for application deployments returned by a tag trigger", async () => 
   expect(result.logs).toContain("Deployment Tagged application completed successfully");
   expect(result.logs).toContain("All 1 deployment(s) completed successfully");
   expect(mock.requests.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual(["POST /api/v1/deploy", "GET /api/v1/deployments/deployment-1"]);
+  expect(mock.requests[1].url.search).toBe("");
   expect(mock.requests[1].headers.authorization).toBe(`Bearer ${token}`);
 });
 
