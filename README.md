@@ -225,3 +225,12 @@ mise exec -- pnpm test
 ```
 
 Run `pnpm lint:fix` or `pnpm format:fix` to apply fixes. Commit `dist/index.js` after rebuilding changes to the runtime code or its dependencies. The [bundling decision](docs/adr/0001-ship-a-self-contained-action-bundle.md) explains how the action is distributed.
+
+### Regenerate the Coolify API declarations
+
+1. Pick the latest stable version from the [Coolify releases](https://github.com/coollabsio/coolify/releases) and resolve its tag to a full commit SHA.
+2. Update the commit in `scripts/generate-openapi.mjs`, then run `mise exec -- pnpm generate:openapi`.
+3. Review the diff in `src/coolify-openapi.d.ts` alongside the deploy controller and status handling at that commit. Check behavior the spec may omit, including the `details` returned for tag deployments.
+4. Run lint, format, typecheck, build, and the tests using the commands above. Commit the regenerated declarations with the updated pin.
+
+The action and HTTPS mock use the checked-in declarations. Only regeneration downloads the spec.
