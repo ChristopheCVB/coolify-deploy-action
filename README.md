@@ -91,6 +91,8 @@ Update your workflow to `ChristopheCVB/coolify-deploy-action@v5.0.0` and check t
 
 By default, the action succeeds when Coolify returns HTTP 200. It allows up to one second for response diagnostics after acceptance. When `waitForDeploy` is enabled, the action waits for each distinct, usable deployment UUID in Coolify's response, including tag deployment details. If Coolify returns no trackable UUIDs, the action fails. The timeout starts after Coolify accepts the trigger and includes status requests and pauses. If waiting is enabled, invalid timeout and interval values cause the action to fail before starting a deployment. After each unfinished polling round, the action waits the full `interval` before polling again if the timeout allows it.
 
+The action logs when it requests a deployment and includes any short messages Coolify returns. With `waitForDeploy` enabled, it logs status changes by application name (or deployment UUID), shows a progress bar when tracking multiple deployments, and prints a heartbeat after 30 seconds without an update. Enable [GitHub Actions step debug logging](https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging#enabling-step-debug-logging) to see raw trigger response details and status lookup diagnostics.
+
 ### Successful Statuses
 - `successful` - Deployment completed successfully ✅
 - `finished` - Deployment finished successfully ✅
